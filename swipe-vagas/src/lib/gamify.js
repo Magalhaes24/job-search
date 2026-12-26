@@ -1,17 +1,20 @@
-import { diaChave, hojeISO } from './format'
+import { diaChave } from './format'
 import { pAlgumaOferta } from './model'
+import { FINAIS_NEG, foiEnviada, maxOrdem } from './pipeline'
 
 export const META_DIARIA = 10
 
 export function calcStats(state, vagasPorId) {
   const dec = Object.values(state.decisoes).filter((d) => d.estado === 'like' || d.estado === 'pass')
   const likes = dec.filter((d) => d.estado === 'like')
-  const cands = Object.values(state.candidaturas).filter((c) => c.estado && c.estado !== 'por-enviar')
-  const eventos = state.eventos
+  const cands = Object.values(state.candidaturas).filter(foiEnviada)
+  // ações feitas pelo admin em nome dela não contam para a sequência de dias
+  const eventos = state.eventos.filter((e) => e.por !== 'admin')
   const dias = new Set(eventos.map((e) => diaChave(e.ts)))
-  const hoje = hojeISO()
   const hojeLocal = diaChave(Date.now())
-  const decisoesHoje = eventos.filter((e) => ['like', 'pass', 'star', 'mudou'].includes(e.tipo) && diaChave(e.ts) === hojeLocal).length
+  // Cada vaga conta uma vez por dia, e só se a decisão se manteve: mudar e voltar atrás não enche a meta.
+  const decidida = (id) => ['like', 'pass'].includes(state.decisoes[id]?.estado)
+  const decisoesHoje = new Set(eventos.filter((e) => ['like', 'pass', 'mudou'].includes(e.tipo) && diaChave(e.ts) === hojeLocal && decidida(e.id)).map((e) => e.id)).size
 
   // sequência de dias consecutivos (hoje ou ontem como último)
   let streak = 0
@@ -24,6 +27,8 @@ export function calcStats(state, vagasPorId) {
 
   const v = (id) => vagasPorId[id]
   const aplicadas = cands.map((c) => v(c.id)).filter(Boolean)
+  // As que já deram «não» deixam de contar para a hipótese de receber uma oferta.
+  const emAberto = cands.filter((c) => !FINAIS_NEG.includes(c.estado)).map((c) => v(c.id)).filter(Boolean)
   const stats = {
     decididas: dec.length,
     likes: likes.length,
@@ -31,18 +36,18 @@ export function calcStats(state, vagasPorId) {
     estrelas: dec.filter((x) => x.star && x.estado === 'like').length,
     candidaturas: cands.length,
     seguimentos: cands.filter((c) => c.seguimentoEnviado).length,
-    entrevistas: cands.filter((c) => c.estado === 'entrevista' || c.estado === 'oferta').length,
-    ofertas: cands.filter((c) => c.estado === 'oferta').length,
+    entrevistas: cands.filter((c) => maxOrdem(c) >= 5).length,
+    ofertas: cands.filter((c) => maxOrdem(c) >= 7).length,
+    aceites: cands.filter((c) => maxOrdem(c) >= 8).length,
     mudancas: eventos.filter((e) => e.tipo === 'mudou').length,
     diasAtivos: dias.size,
     streak,
     decisoesHoje,
-    hoje,
     arriscadas: aplicadas.filter((x) => x.chance === 'Baixa').length,
     emPortugal: aplicadas.filter((x) => x.pais === 'Portugal').length,
     noEstrangeiro: aplicadas.filter((x) => x.pais !== 'Portugal').length,
     privateEquity: aplicadas.filter((x) => /private equity|venture/i.test(x.area)).length,
-    pAlguma: pAlgumaOferta(aplicadas.map((x) => x.pEfetiva ?? x.prob ?? 0)),
+    pAlguma: pAlgumaOferta(emAberto.map((x) => x.pEfetiva ?? x.prob ?? 0)),
   }
   stats.xp = stats.decididas + stats.estrelas + stats.candidaturas * 10 + stats.seguimentos * 3 + stats.entrevistas * 20 + stats.ofertas * 50
   return stats
@@ -63,7 +68,7 @@ export const CONQUISTAS = [
   { id: 'dec50', icone: 'ponto', titulo: 'Cinquenta decididas', desc: '50 vagas avaliadas.', ok: (s) => s.decididas >= 50 },
   { id: 'dec100', icone: 'ponto', titulo: 'Cem decididas', desc: '100 vagas avaliadas.', ok: (s) => s.decididas >= 100 },
   { id: 'seletiva', icone: 'filtro', titulo: 'Seletiva', desc: '10 passes. Escolher também é cortar.', ok: (s) => s.passes >= 10 },
-  { id: 'prioridade', icone: 'estrela', titulo: 'Prioridade clara', desc: 'Marcaste uma vaga como prioridade.', ok: (s) => s.estrelas >= 1 },
+  { id: 'prioridade', icone: 'star', titulo: 'Prioridade clara', desc: 'Marcaste uma vaga como prioridade.', ok: (s) => s.estrelas >= 1 },
   { id: 'mudou', icone: 'volta', titulo: 'Segunda opinião', desc: 'Mudaste uma decisão anterior.', ok: (s) => s.mudancas >= 1 },
   { id: 'cand1', icone: 'envio', titulo: 'Primeira candidatura', desc: 'Enviaste a primeira candidatura.', ok: (s) => s.candidaturas >= 1 },
   { id: 'cand3', icone: 'envio', titulo: 'Três candidaturas', desc: 'Já dá para falar em estratégia.', ok: (s) => s.candidaturas >= 3 },
@@ -114,10 +119,12 @@ export function mensagem(tipo, s, ctx = {}) {
       if (s.candidaturas === 10) return `Dez candidaturas. A probabilidade de pelo menos uma oferta é agora de ${pct(s.pAlguma)}%.`
       return n(['Candidatura registada.', 'Enviada e registada. Falta só o seguimento daqui a uns dias.'])
     }
+    case 'aceite':
+      return 'Oferta aceite. Fechaste o processo, e foste tu quem lá chegou.'
     case 'seguimento':
       return 'Seguimento enviado. É a parte que quase todos esquecem.'
     case 'entrevista':
-      return 'Entrevista. A ficha de preparação da vaga está na pasta gerar-candidaturas.'
+      return 'Entrevista marcada. Se a ficha de preparação já estiver feita, está nos textos desta vaga.'
     case 'oferta':
       return 'Oferta recebida. Lê tudo com calma antes de responder.'
     case 'streak':

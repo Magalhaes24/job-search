@@ -1,24 +1,21 @@
-import { Anel, ChanceTag, Pontos } from './Pecas'
-import { useStore } from '../store'
-import { fmtEuro, fmtPct, prazoLegivel } from '../lib/format'
+import { Anel, CatTag, ChanceTag, Monograma, Pontos } from './Pecas'
+import { estiloEmpresa, iniciais } from '../lib/marca'
+import { fmtEuro, fmtPct, prazoLegivel, sabido } from '../lib/format'
 
-const abrev = (m) => (m || '').replace(/\s*\(.*\)/, '').replace('Não indicado', 'Modalidade a confirmar')
+const abrev = (m) => sabido(m).replace(/\s*\(.*\)/, '')
 
 export default function VagaCard({ v }) {
   const prazo = prazoLegivel(v.deadline)
-  const { gosto } = useStore()
-  const afin = gosto.pronto ? gosto.afinidade(v.id) : null
-  const razoes = afin != null ? gosto.razoes(v) : null
   return (
-    <div className="carta-vaga">
+    <div className="carta-vaga" style={estiloEmpresa(v.empresa)} data-ini={iniciais(v.empresa).letra}>
       <div className="cv-topo">
-        <span className="cv-area">{v.area}</span>
+        <CatTag area={v.area} />
         <ChanceTag chance={v.chance} prob={v.pEfetiva ?? v.prob} />
       </div>
-      <h3 className="cv-empresa">{v.empresa}</h3>
+      <div className="cv-marca"><Monograma empresa={v.empresa} tam={44} /><h3 className="cv-empresa">{v.empresa}</h3></div>
       <p className="cv-role">{v.role}</p>
       <p className="cv-meta">
-        {[v.cidade, v.pais !== 'Portugal' ? v.pais : null, abrev(v.modalidade), /indicado/i.test(v.inicio) ? null : v.inicio].filter(Boolean).join(' · ')}
+        {[v.cidade, v.pais !== 'Portugal' ? v.pais : null, abrev(v.modalidade), sabido(v.inicio)].filter(Boolean).join(' · ')}
       </p>
 
       <div className="cv-numeros">
@@ -35,14 +32,8 @@ export default function VagaCard({ v }) {
       </div>
 
       <p className="cv-resumo">{v.resumo}</p>
-      {afin != null && (
-        <p className="cv-afin" title="Estimativa feita a partir das tuas decisões anteriores">
-          <span className="afin-barra"><i style={{ width: `${Math.round(afin * 100)}%` }} /></span>
-          <b>Afinidade {Math.round(afin * 100)}%</b>
-          {razoes.pos.length > 0 && <span>{razoes.pos.join(', ')}</span>}
-        </p>
-      )}
-      {v.porque && afin == null && <p className="cv-porque">{v.porque}</p>}
+      {v.porque && <p className="cv-porque">{v.porque}</p>}
+      {v.motivoOrdem && <p className="cv-porque"><i>{v.motivoOrdem}</i></p>}
 
       <dl className="cv-grelha">
         <div><dt>Salário bruto</dt><dd>{v.salMed ? `~${fmtEuro(v.salMed)}/mês` : '—'}</dd></div>

@@ -2,10 +2,11 @@ import { useMemo } from 'react'
 import Icon from '../components/Icons'
 import { Anel, Contador, Explicacao, Seccao } from '../components/Pecas'
 import { useStore } from '../store'
+import { useConfirmar } from '../components/Confirmar'
 import { EM_TESTE, USER_ID } from '../firebase'
 import { CONQUISTAS, META_DIARIA, nivelDe } from '../lib/gamify'
-import Gosto from '../components/Gosto'
-import { diaChave, dataCurta, fmtPct } from '../lib/format'
+import { diaChave, dataCurta, fmtPct, hojeISO } from '../lib/format'
+import { ligacaoDe } from '../lib/ligacao'
 
 function Calor({ eventos }) {
   const dias = useMemo(() => {
@@ -23,14 +24,15 @@ function Calor({ eventos }) {
   }, [eventos])
   const nivel = (n) => (n === 0 ? 0 : n < 4 ? 1 : n < 10 ? 2 : n < 20 ? 3 : 4)
   return (
-    <div className="calor">
-      {dias.map((x) => <i key={x.k} className={`n${nivel(x.n)}`} title={`${dataCurta(x.d)}: ${x.n} ações`} />)}
+    <div className="calor" role="img" aria-label={`Atividade em ${dias.filter((x) => x.n).length} dos últimos 84 dias`}>
+      {dias.map((x) => <i key={x.k} className={`n${nivel(x.n)}`} title={`${dataCurta(x.d)}: ${x.n} ${x.n === 1 ? 'ação' : 'ações'}`} />)}
     </div>
   )
 }
 
 export default function Progresso() {
-  const { s, stats, estado, auth, semearVagas, reiniciar, limparTudo, vagas } = useStore()
+  const { s, stats, estado, auth, reiniciar, limparTudo, vagas } = useStore()
+  const confirmar = useConfirmar()
   const nv = nivelDe(stats.xp)
   const desbloq = CONQUISTAS.filter((c) => s.conquistas[c.id])
 
@@ -38,8 +40,9 @@ export default function Progresso() {
     const blob = new Blob([JSON.stringify({ decisoes: s.decisoes, candidaturas: s.candidaturas, eventos: s.eventos }, null, 2)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = 'decisoes-vagas.json'
+    a.download = `decisoes-vagas-${hojeISO()}.json`
     a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
 
   return (
@@ -89,19 +92,16 @@ export default function Progresso() {
         </ul>
       </Seccao>
 
-      <Gosto />
-
       <Seccao titulo="Dados e sincronização">
         <ul className="def">
-          <li><span>Estado</span><b className={`estado ${estado}`}>{estado === 'sincronizado' ? 'Sincronizado com o Firestore' : estado === 'offline' ? 'Sem ligação, a guardar neste dispositivo' : 'A ligar'}</b></li>
+          <li><span>Estado</span><b className={`estado ${estado}`}>{ligacaoDe(estado).longo}</b></li>
           <li><span>Utilizador</span><b>{USER_ID} {auth === 'ok' ? '(autenticado)' : auth === 'sem-auth' ? '(sem autenticação ativa)' : ''}</b></li>
           <li><span>Vagas na aplicação</span><b>{vagas.length}</b></li>
         </ul>
         <div className="def-acoes">
-          <button className="btn" onClick={semearVagas}>Guardar vagas no Firestore</button>
           <button className="btn" onClick={exportar}>Exportar decisões</button>
-          {EM_TESTE && <button className="btn leve" onClick={() => { if (window.confirm('Apagar todos os dados do perfil de teste?')) limparTudo() }}>Apagar dados de teste</button>}
-          <button className="btn leve" onClick={() => { if (window.confirm('Repor o baralho? As candidaturas e o histórico mantêm-se.')) reiniciar() }}>Repor o baralho</button>
+          {EM_TESTE && <button className="btn leve" onClick={async () => { if (await confirmar({ titulo: 'Apagar os dados de teste?', texto: 'Só afeta o perfil de teste. Os dados da Chancha não são tocados.', acao: 'Apagar', perigo: true })) limparTudo() }}>Apagar dados de teste</button>}
+          <button className="btn leve" disabled={!stats.decididas} onClick={async () => { if (await confirmar({ titulo: 'Repor o baralho?', texto: `Apaga as tuas ${stats.decididas} decisões: a lista «Gostei» fica vazia e todas as vagas voltam a aparecer para decidir. As candidaturas mantêm-se.`, acao: 'Apagar decisões', perigo: true })) reiniciar() }}>Repor o baralho</button>
         </div>
       </Seccao>
     </div>

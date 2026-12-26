@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app'
 import { getAnalytics, isSupported } from 'firebase/analytics'
-import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth'
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
 
 const firebaseConfig = {
@@ -32,14 +32,12 @@ isSupported()
   .catch(() => {})
 
 // Dois utilizadores fixos, cada um com os seus dados em users/<id>/...
+// As palavras-passe vêm de .env.local (VITE_SENHA_CHANCHA e VITE_SENHA_TESTE), que não vai para o git.
 //  - chancha: o utilizador real (versão publicada).
 //  - teste: para desenvolver e experimentar sem tocar nos dados dela.
-// As palavras-passe não estão no código. Em desenvolvimento vêm do ficheiro
-// .env.local (VITE_SENHA_CHANCHA e VITE_SENHA_TESTE); na versão publicada
-// escreve-se uma vez no ecrã de entrada e fica guardada neste dispositivo.
 const UTILIZADORES = {
-  chancha: { id: 'chancha', email: 'chancha@job-search.app', env: import.meta.env.VITE_SENHA_CHANCHA },
-  teste: { id: 'teste', email: 'teste@job-search.app', env: import.meta.env.VITE_SENHA_TESTE },
+  chancha: { id: 'chancha', email: 'chancha@job-search.app', password: import.meta.env.VITE_SENHA_CHANCHA || '' },
+  teste: { id: 'teste', email: 'teste@job-search.app', password: import.meta.env.VITE_SENHA_TESTE || '' },
 }
 
 // Em desenvolvimento (npm run dev) o padrão é o utilizador de teste; na versão
@@ -51,29 +49,59 @@ export const EM_TESTE = PERFIL === 'teste'
 export const USER_ID = UTILIZADORES[PERFIL].id
 export const USER_EMAIL = UTILIZADORES[PERFIL].email
 
-const CHAVE_SENHA = `swipe-vagas:senha:${PERFIL}`
-function lerSenha() {
-  if (UTILIZADORES[PERFIL].env) return UTILIZADORES[PERFIL].env
-  try { return localStorage.getItem(CHAVE_SENHA) || '' } catch { return '' }
-}
-export function guardarSenha(senha) {
-  try { localStorage.setItem(CHAVE_SENHA, senha) } catch { /* ok */ }
-}
-export function esquecerSenha() {
-  try { localStorage.removeItem(CHAVE_SENHA) } catch { /* ok */ }
+// Painel de admin (para quem faz as candidaturas por ela): endereço com ?modo=admin.
+// Trabalha sobre os mesmos dados do perfil escolhido. Na versão da Chancha entra com uma
+// conta própria, cuja palavra-passe NÃO está no código: é pedida no ecrã de entrada.
+export const ADMIN = new URLSearchParams(window.location.search).get('modo') === 'admin'
+export const ADMIN_EMAIL = 'admin@job-search.app'
+export const ADMIN_PRECISA_LOGIN = ADMIN && PERFIL === 'chancha'
+
+export async function adminAtual() {
+  await auth.authStateReady()
+  return auth.currentUser?.email === ADMIN_EMAIL
 }
 
-/** Entra com o utilizador do perfil. Devolve 'ok', 'precisa-senha', 'senha-errada' ou 'sem-auth' (sem rede). */
-export async function entrar() {
-  const senha = lerSenha()
-  if (!senha) return 'precisa-senha'
+/** Entra (ou cria a conta, na primeira vez) como admin. Devolve null se correu bem, ou uma mensagem de erro. */
+export async function entrarAdmin(password, criar = false) {
   try {
-    await signInWithEmailAndPassword(auth, UTILIZADORES[PERFIL].email, senha)
+    if (criar) await createUserWithEmailAndPassword(auth, ADMIN_EMAIL, password)
+    else await signInWithEmailAndPassword(auth, ADMIN_EMAIL, password)
+    return null
+  } catch (e) {
+    const c = e?.code || ''
+    if (c === 'auth/user-not-found') return 'nao-existe'
+    if (c === 'auth/invalid-credential' || c === 'auth/wrong-password') return 'Palavra-passe errada.'
+    if (c === 'auth/email-already-in-use') return 'A conta já existe. Usa a palavra-passe que definiste.'
+    if (c === 'auth/weak-password') return 'Escolhe uma palavra-passe com pelo menos 6 caracteres.'
+    if (c === 'auth/operation-not-allowed') return 'Ativa «Email/palavra-passe» em Authentication no Firebase.'
+    if (c === 'auth/too-many-requests') return 'Demasiadas tentativas. Espera um pouco.'
+    return 'Não consegui entrar. Verifica a ligação.'
+  }
+}
+
+export const sairAdmin = () => auth.signOut()
+
+/** Entra com o utilizador do perfil e cria-o na primeira vez. Devolve 'ok' ou 'sem-auth'. */
+export async function entrar() {
+  if (ADMIN_PRECISA_LOGIN) return (await adminAtual()) ? 'ok' : 'sem-auth'
+  const { email, password } = UTILIZADORES[PERFIL]
+  // Sessão já aberta neste dispositivo: serve, mesmo sem rede.
+  try {
+    await auth.authStateReady()
+    if (auth.currentUser?.email === email) return 'ok'
+  } catch { /* segue para a entrada normal */ }
+  if (!password) return 'sem-auth'
+  try {
+    await signInWithEmailAndPassword(auth, email, password)
     return 'ok'
   } catch (e) {
-    if (e?.code === 'auth/invalid-credential' || e?.code === 'auth/wrong-password' || e?.code === 'auth/user-not-found') {
-      esquecerSenha()
-      return 'senha-errada'
+    if (e?.code === 'auth/user-not-found' || e?.code === 'auth/invalid-credential') {
+      try {
+        await createUserWithEmailAndPassword(auth, email, password)
+        return 'ok'
+      } catch {
+        return 'sem-auth'
+      }
     }
     return 'sem-auth'
   }

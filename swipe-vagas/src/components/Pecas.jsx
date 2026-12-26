@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { motion } from 'framer-motion'
 import Icon from './Icons'
 import { chanceCor, fmtPct } from '../lib/format'
+import { estiloEmpresa, familiaCor, iniciais } from '../lib/marca'
+import { familiaDe } from '../lib/model'
 
 /** Anel de progresso, no estilo dos widgets da Apple. */
 export function Anel({ valor, max = 100, tam = 88, grosso = 9, cor = 'var(--tinta)', children, legenda }) {
@@ -8,7 +11,7 @@ export function Anel({ valor, max = 100, tam = 88, grosso = 9, cor = 'var(--tint
   const c = 2 * Math.PI * r
   const f = Math.max(0, Math.min(1, valor / max))
   return (
-    <div className="anel" style={{ width: tam, height: tam }} aria-label={legenda}>
+    <div className="anel" style={{ width: tam, height: tam }} role="img" aria-label={legenda ? `${legenda}: ${Math.round(f * 100)}%` : undefined}>
       <svg width={tam} height={tam} viewBox={`0 0 ${tam} ${tam}`}>
         <circle cx={tam / 2} cy={tam / 2} r={r} fill="none" stroke="var(--linha)" strokeWidth={grosso} />
         <circle cx={tam / 2} cy={tam / 2} r={r} fill="none" stroke={cor} strokeWidth={grosso} strokeLinecap="round"
@@ -31,7 +34,7 @@ export function Pontos({ valor, max = 5 }) {
 }
 
 export function ChanceTag({ chance, prob }) {
-  if (!chance || chance === '—') return <span className="tag cinza">Não ativa</span>
+  if (!chance || chance === '—') return <span className="tag cinza">Sem estimativa</span>
   return (
     <span className="tag" style={{ '--c': chanceCor(chance) }}>
       <b />
@@ -63,14 +66,26 @@ export function Contador({ valor, casas = 0, sufixo = '' }) {
   return <>{v.toLocaleString('pt-PT', { maximumFractionDigits: casas, minimumFractionDigits: casas })}{sufixo}</>
 }
 
-export function Explicacao({ titulo = 'O que isto mostra', children }) {
+export function Explicacao({ titulo = 'O que isto mostra', children, aberta = false }) {
   return (
-    <div className="explica">
-      <Icon nome="info" tam={16} />
-      <p>
-        <strong>{titulo}. </strong>
-        {children}
-      </p>
+    <details className="explica" open={aberta}>
+      <summary>
+        <Icon nome="info" tam={16} />
+        <strong>{titulo}</strong>
+        <span className="explica-mais" aria-hidden="true">Ler</span>
+      </summary>
+      <p>{children}</p>
+    </details>
+  )
+}
+
+/** Blocos cinzentos com brilho suave, para ecrãs que ainda estão a carregar. */
+export function Esqueleto({ linhas = 3 }) {
+  return (
+    <div className="esqueleto" role="status" aria-label="A carregar">
+      <i className="esq-titulo" />
+      <div className="esq-grelha"><i /><i /><i /></div>
+      {Array.from({ length: linhas }, (_, k) => <i key={k} className="esq-linha" />)}
     </div>
   )
 }
@@ -90,9 +105,10 @@ export function Seccao({ titulo, sub, children, acao }) {
   )
 }
 
-export function Vazio({ titulo, texto, children }) {
+export function Vazio({ titulo, texto, children, icone = 'cards' }) {
   return (
     <div className="vazio">
+      <span className="vazio-ic" aria-hidden="true"><Icon nome={icone} tam={26} fino={1.6} /></span>
       <h3>{titulo}</h3>
       <p>{texto}</p>
       {children}
@@ -100,27 +116,81 @@ export function Vazio({ titulo, texto, children }) {
   )
 }
 
-export function Segmentos({ opcoes, valor, onChange }) {
+/** Escolha entre poucas opções, em pílula. As setas mudam a opção e o foco acompanha. */
+export function Segmentos({ opcoes, valor, onChange, rotulo, className = '' }) {
+  const id = useId()
+  const caixa = useRef(null)
+  const comFoco = opcoes.some(([k]) => k === valor) ? valor : opcoes[0]?.[0]
+  const tecla = (e) => {
+    const passo = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!passo) return
+    e.preventDefault()
+    e.stopPropagation() // no baralho, as setas também decidem vagas
+    const i = opcoes.findIndex(([k]) => k === comFoco)
+    const j = (i + passo + opcoes.length) % opcoes.length
+    onChange(opcoes[j][0])
+    caixa.current?.querySelectorAll('[role="radio"]')[j]?.focus()
+  }
   return (
-    <div className="segmentos" role="tablist">
-      {opcoes.map(([k, nome]) => (
-        <button key={k} role="tab" aria-selected={valor === k} className={valor === k ? 'on' : ''} onClick={() => onChange(k)}>
-          {nome}
+    <div ref={caixa} className={`segmentos com-pilula ${className}`} role="radiogroup" aria-label={rotulo} onKeyDown={tecla}>
+      {opcoes.map(([k, nome, n]) => (
+        <button key={k} type="button" role="radio" tabIndex={comFoco === k ? 0 : -1} aria-checked={valor === k} className={valor === k ? 'on' : ''} onClick={() => onChange(k)}>
+          {valor === k && <motion.i layoutId={`seg-${id}`} className="seg-pilula" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
+          <span>{nome}{n != null && <em>{n}</em>}</span>
         </button>
       ))}
     </div>
   )
 }
 
+/** Caixa de pesquisa com botão para limpar. */
+export function Pesquisa({ valor, onChange, rotulo, larga = false }) {
+  const campo = useRef(null)
+  return (
+    <div className={`pesquisa-caixa ${larga ? 'larga' : ''}`} role="search">
+      <Icon nome="search" tam={17} />
+      <input ref={campo} type="search" className="pesquisa" placeholder={rotulo} aria-label={rotulo} value={valor} autoComplete="off" enterKeyHint="search"
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && valor) { e.stopPropagation(); onChange('') } if (e.key === 'Enter') e.target.blur() }} />
+      {valor && <button type="button" onClick={() => { onChange(''); campo.current?.focus() }} aria-label="Limpar pesquisa"><Icon nome="x" tam={15} /></button>}
+    </div>
+  )
+}
+
+/** Monograma da empresa: quadrado suave com a cor dela. */
+export function Monograma({ empresa, tam = 38 }) {
+  return (
+    <span className="monograma" style={{ ...estiloEmpresa(empresa), width: tam, height: tam, fontSize: tam * 0.4 }} aria-hidden="true">
+      {iniciais(empresa).duas}
+    </span>
+  )
+}
+
+/** Etiqueta com a cor da família da área (PE, banca de investimento, mercados...). */
+export function CatTag({ area }) {
+  if (!area) return null
+  return (
+    <span className="tag cat" style={{ '--c': familiaCor(area) }} title={`${area} (${familiaDe(area)})`}>
+      <b /><span>{area}</span>
+    </span>
+  )
+}
+
 export function Toasts({ toasts, fechar }) {
   return (
-    <div className="toasts" aria-live="polite">
-      {toasts.map((t) => (
-        <button key={t.id} className={`toast ${t.tom}`} onClick={() => fechar(t.id)}>
+    <div className="toasts" role="status" aria-live="polite">
+      {toasts.map((t) => (t.acao ? (
+        <div key={t.id} className={`toast com-acao ${t.tom}`}>
+          <span>{t.texto}</span>
+          <button className="toast-acao" onClick={() => { fechar(t.id); t.acao.fazer() }}>{t.acao.nome}</button>
+          <button className="toast-x" onClick={() => fechar(t.id)} aria-label="Fechar aviso"><Icon nome="x" tam={15} /></button>
+        </div>
+      ) : (
+        <button key={t.id} className={`toast ${t.tom}`} onClick={() => fechar(t.id)} aria-label={`${t.texto} Tocar para fechar.`}>
           {t.tom === 'conquista' && <Icon nome="trofeu" tam={18} />}
           <span>{t.texto}</span>
         </button>
-      ))}
+      )))}
     </div>
   )
 }

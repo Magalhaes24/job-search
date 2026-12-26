@@ -11,9 +11,9 @@ Pesquisa de estágios de 6 meses a começar em janeiro de 2027 (private equity, 
 
 ## Site
 
-O site é publicado no GitHub Pages por `.github/workflows/deploy.yml` a cada push para `main` que mexa em `swipe-vagas/`. O endereço aparece no resumo da execução e em Settings, Pages.
+O site está no Firebase Hosting e publica-se com `npm run deploy`, dentro de `swipe-vagas/`. O GitHub só compila e testa: um push para `main` não publica nada.
 
-As palavras-passe não estão no repositório. Na versão publicada o site pede a palavra-passe uma vez e guarda-a no dispositivo. Para trabalhar em local, cria `swipe-vagas/.env.local` com:
+As palavras-passe não estão no repositório. Para compilar ou trabalhar em local, cria `swipe-vagas/.env.local` com:
 
 ```
 VITE_SENHA_CHANCHA=...
@@ -24,8 +24,7 @@ Detalhes (perfis de teste e da Chancha, regras do Firestore) em [`swipe-vagas/RE
 
 ## Workflows
 
-- `ci.yml`: em branches e pull requests, compila o site e corre os testes do gerador.
-- `deploy.yml`: compila o site e publica-o no GitHub Pages.
+- `ci.yml`: em branches e pull requests, compila o site e corre os testes do site e do gerador.
 
 ## Dados pessoais
 

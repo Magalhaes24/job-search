@@ -25,7 +25,7 @@ jobs:
           cache-dependency-path: swipe-vagas/package-lock.json
       - run: npm ci
       - run: npm run build
-      - name: Testar o algoritmo de gosto
+      - name: Testes do site
         run: npm run testar
 
   gerador:

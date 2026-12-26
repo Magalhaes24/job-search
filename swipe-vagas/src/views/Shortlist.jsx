@@ -2,44 +2,48 @@ import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import Detalhe from '../components/Detalhe'
 import Icon from '../components/Icons'
-import { ChanceTag, Contador, Segmentos, Vazio } from '../components/Pecas'
+import { BotaoPrioridade } from '../components/FolhaVaga'
+import { ChanceTag, Contador, Monograma, Pesquisa, Segmentos, Vazio } from '../components/Pecas'
 import { useStore } from '../store'
 import { pAlgumaOferta, recomendar } from '../lib/model'
-import { fmtPct } from '../lib/format'
+import { fmtPct, prazoLegivel, prazoPassou } from '../lib/format'
+import { ETAPA, FINAIS_NEG, foiEnviada } from '../lib/pipeline'
+import { vagaContem } from '../lib/procura'
 
 export default function Shortlist({ embutido = false, irPara }) {
-  const { s, vagasPorId, decidir, gosto } = useStore()
+  const { s, vagasPorId, decidir } = useStore()
   const [aberta, setAberta0] = useState(null)
   const setAberta = (id) => {
     setAberta0(id)
-    if (id) setTimeout(() => document.getElementById(`v-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+    const suave = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (id) setTimeout(() => document.getElementById(`v-${id}`)?.scrollIntoView({ behavior: suave ? 'smooth' : 'auto', block: 'start' }), 60)
   }
-  const [vista, setVista] = useState('todas')
+  const [vista, setVista] = useState('por')
+  const [texto, setTexto] = useState('')
 
   const likes = useMemo(
-    () => Object.values(s.decisoes).filter((d) => d.estado === 'like').map((d) => ({ ...vagasPorId[d.id], star: d.star })).filter((v) => v.id),
+    () => Object.values(s.decisoes).filter((d) => d.estado === 'like' && vagasPorId[d.id]).map((d) => ({ ...vagasPorId[d.id], star: d.star })),
     [s.decisoes, vagasPorId],
   )
-  const rec = useMemo(() => {
-    const r = recomendar(likes)
-    if (!gosto.pronto) return r
-    // a sugestão de por onde começar tem em conta o que ela costuma preferir
-    return r.map((x) => ({ ...x, score: x.score > 0 ? x.score * (0.75 + 0.5 * gosto.afinidade(x.v.id)) : x.score })).sort((a, b) => b.score - a.score)
-  }, [likes, gosto])
-  const enviada = (id) => { const c = s.candidaturas[id]; return c && c.estado && c.estado !== 'por-enviar' }
-  const porEnviar = rec.filter((r) => !enviada(r.v.id) && r.ativa)
-  const topo = porEnviar[0]
-  const lista = rec.filter((r) => (vista === 'todas' ? true : vista === 'por' ? !enviada(r.v.id) : enviada(r.v.id)))
-  const todasP = pAlgumaOferta(porEnviar.map((r) => r.v.pEfetiva ?? r.v.prob))
-  const jaEnviadas = rec.filter((r) => enviada(r.v.id))
-  const pJa = pAlgumaOferta(jaEnviadas.map((r) => r.v.pEfetiva ?? r.v.prob))
-  const pTodas = pAlgumaOferta(rec.filter((r) => r.ativa || enviada(r.v.id)).map((r) => r.v.pEfetiva ?? r.v.prob))
+  const rec = useMemo(() => recomendar(likes), [likes])
+  const estadoDe = (r) => (foiEnviada(s.candidaturas[r.v.id]) ? 'env' : r.ativa ? 'por' : 'fechadas')
+  const grupos = { por: [], env: [], fechadas: [], todas: rec }
+  rec.forEach((r) => grupos[estadoDe(r)].push(r))
+  const enviada = (id) => foiEnviada(s.candidaturas[id])
+  const topo = grupos.por[0]
+  const prob = (rs) => pAlgumaOferta(rs.map((r) => r.v.pEfetiva ?? r.v.prob))
+  // As que já responderam «não» deixam de contar para a hipótese de receber uma oferta.
+  const emJogo = grupos.env.filter((r) => !FINAIS_NEG.includes(s.candidaturas[r.v.id].estado))
+  const pJa = prob(emJogo)
+  const pTodas = prob([...emJogo, ...grupos.por])
+  const lista = grupos[vista].filter((r) => vagaContem(r.v, texto))
+  const verTopo = () => { setVista('por'); setTexto(''); setAberta(topo.v.id) }
 
   if (!likes.length) {
     return (
       <div className={embutido ? '' : 'pagina'}>
         {!embutido && <header className="topo-vista"><div><h1>Gostei</h1></div></header>}
-        <Vazio titulo="Ainda não gostaste de nenhuma vaga" texto="Faz swipe para a direita (ou carrega em →) nas vagas que queres considerar. Aparecem aqui, com o detalhe todo.">
+        <Vazio icone="heart" titulo="Ainda não gostaste de nenhuma vaga" texto="Arrasta para a direita as vagas que queres considerar. Ficam aqui, com tudo o que precisas para te candidatares.">
           {irPara && <button className="btn primario" onClick={() => irPara('descobrir')}>Ir ao baralho</button>}
         </Vazio>
       </div>
@@ -50,7 +54,7 @@ export default function Shortlist({ embutido = false, irPara }) {
     <div className={embutido ? 'shortlist embutido' : 'pagina shortlist'}>
       {!embutido && (
         <header className="topo-vista">
-          <div><h1>Gostei</h1><p className="sub">{likes.length} vagas na tua lista · {jaEnviadas.length} candidaturas enviadas</p></div>
+          <div><h1>Gostei</h1><p className="sub">{likes.length} {likes.length === 1 ? 'vaga' : 'vagas'} na tua lista, por ordem do que vale a pena enviar primeiro.</p></div>
         </header>
       )}
 
@@ -65,30 +69,43 @@ export default function Shortlist({ embutido = false, irPara }) {
               : 'Combina melhor probabilidade e interesse entre as que ainda não enviaste.'}
           </p>
           <div className="sug-acoes">
-            <button className="btn primario" onClick={() => setAberta(topo.v.id)}>Ver e candidatar-me</button>
+            <button className="btn primario" onClick={verTopo}>Ver e candidatar-me</button>
             <ChanceTag chance={topo.v.chance} prob={topo.v.pEfetiva ?? topo.v.prob} />
           </div>
         </motion.div>
       )}
 
       <div className="resumo-p">
-        <div><b><Contador valor={porEnviar.length} /></b><small>por candidatar</small></div>
-        <div><b><Contador valor={jaEnviadas.length} /></b><small>enviadas</small></div>
-        <div><b>{fmtPct(pTodas)}</b><small>hipótese de pelo menos uma oferta se enviares todas</small></div>
+        <div><b><Contador valor={grupos.por.length} /></b><small>por candidatar</small></div>
+        <div><b><Contador valor={grupos.env.length} /></b><small>{grupos.env.length === 1 ? 'enviada' : 'enviadas'}</small></div>
+        <div><b>{fmtPct(pTodas)}</b><small>hipótese de pelo menos uma oferta, se enviares todas</small></div>
       </div>
-      {jaEnviadas.length > 0 && <p className="nota-peq centro">Só com as {jaEnviadas.length} já enviadas: {fmtPct(pJa)}. Se enviares também as restantes, sobe para {fmtPct(pTodas)}.</p>}
+      {grupos.env.length > 0 && <p className="nota-peq centro">Só com as que já enviaste: {fmtPct(pJa)}.</p>}
 
-      <Segmentos valor={vista} onChange={setVista} opcoes={[['todas', 'Todas'], ['por', 'Por candidatar'], ['env', 'Enviadas']]} />
+      <div className="barra-ferr">
+        <Segmentos className="dois-a-dois" rotulo="Que vagas mostrar" valor={vista} onChange={setVista} opcoes={[['por', 'Por candidatar', grupos.por.length], ['env', 'Enviadas', grupos.env.length], ['fechadas', 'Fechadas', grupos.fechadas.length], ['todas', 'Todas', rec.length]]} />
+        {likes.length > 6 && <Pesquisa valor={texto} onChange={setTexto} rotulo="Pesquisar na tua lista" />}
+      </div>
+
+      {!lista.length && (
+        <Vazio
+          icone={texto ? 'search' : 'heart'}
+          titulo={texto ? `Nada com «${texto.trim()}»` : { por: 'Não tens candidaturas por enviar', env: 'Ainda não enviaste nenhuma', fechadas: 'Nenhuma vaga fechada' }[vista]}
+          texto={texto ? 'Experimenta outra palavra ou outro separador.' : { por: 'Quando gostares de uma vaga aberta, aparece aqui.', env: 'Abre uma vaga, candidata-te no site da empresa e carrega em «Já enviei».', fechadas: 'As vagas de que gostaste continuam todas abertas.' }[vista]}
+        >
+          {texto && <button className="btn" onClick={() => setTexto('')}>Limpar pesquisa</button>}
+        </Vazio>
+      )}
 
       <ul className="lista-vagas">
-        {lista.map(({ v, ativa, dias }, i) => (
+        {lista.map(({ v, ativa, dias }) => (
           <li key={v.id} id={`v-${v.id}`} className={aberta === v.id ? 'aberta' : ''}>
             <button className="lv-cab" onClick={() => setAberta(aberta === v.id ? null : v.id)} aria-expanded={aberta === v.id}>
-              <span className="lv-n">{i + 1}</span>
+              <Monograma empresa={v.empresa} tam={40} />
               <span className="lv-txt">
                 <b>{v.empresa}{v.star && <Icon nome="star" tam={14} preencher cor="var(--ambar)" />}</b>
                 <span>{v.role}</span>
-                <small>{v.cidade} · {enviada(v.id) ? `Candidatura ${s.candidaturas[v.id].estado}` : !ativa ? 'Não ativa' : dias != null && dias >= 0 && dias <= 21 ? `Termina em ${dias} dias` : v.veredicto}</small>
+                <small>{v.cidade} · {enviada(v.id) ? ETAPA[s.candidaturas[v.id].estado]?.nome : !ativa ? (prazoPassou(v) ? prazoLegivel(v.deadline) : 'Fechada') : dias != null && dias <= 21 ? <em className="breve">{prazoLegivel(v.deadline)}</em> : prazoLegivel(v.deadline)}</small>
               </span>
               <span className="lv-p">{fmtPct(v.pEfetiva ?? v.prob)}</span>
               <Icon nome="chevron" tam={18} />
@@ -97,7 +114,10 @@ export default function Shortlist({ embutido = false, irPara }) {
               {aberta === v.id && (
                 <motion.div className="lv-corpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.3 }}>
                   <Detalhe v={v} />
-                  <button className="btn leve" onClick={() => decidir(v.id, 'pass')}>Afinal passo (tira da lista)</button>
+                  <div className="lv-acoes">
+                    <BotaoPrioridade v={v} />
+                    <button className="btn leve" onClick={() => decidir(v.id, 'pass', { avisar: true })}>Afinal, passo</button>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

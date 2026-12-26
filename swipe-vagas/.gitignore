@@ -2,6 +2,17 @@ node_modules
 dist
 .firebase
 *.log
+copias
+dados-privados
+
+# Segredos e cache
 .env.local
 .env.*.local
-.teste-gosto.mjs
+.vite
+tmp
+# Ferramenta antiga com a palavra-passe lá dentro
+scripts/semear.html
+# Emails com contactos pessoais e listas de vagas com notas sobre a candidata
+scripts/emails-espontaneas.mjs
+scripts/novas-vagas-*.json
+scripts/textos-neutros-*.json

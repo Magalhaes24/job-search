@@ -1,51 +1,100 @@
-import { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { MotionConfig, motion } from 'framer-motion'
 import Icon from './components/Icons'
-import { Toasts } from './components/Pecas'
+import { Esqueleto, Toasts } from './components/Pecas'
+import Folha from './components/Folha'
+import LimiteErro from './components/LimiteErro'
 import Descobrir from './views/Descobrir'
-import Shortlist from './views/Shortlist'
-import Historico from './views/Historico'
-import Analise from './views/Analise'
-import Explorar from './views/Explorar'
-import Progresso from './views/Progresso'
+const Shortlist = lazy(() => import('./views/Shortlist'))
+const Historico = lazy(() => import('./views/Historico'))
+const Analise = lazy(() => import('./views/Analise'))
+const Explorar = lazy(() => import('./views/Explorar'))
+const Progresso = lazy(() => import('./views/Progresso'))
+const Candidaturas = lazy(() => import('./views/Candidaturas'))
+const Painel = lazy(() => import('./admin/Painel'))
+const VagasAdmin = lazy(() => import('./admin/VagasAdmin'))
+const Textos = lazy(() => import('./admin/Textos'))
+const Dados = lazy(() => import('./admin/Dados'))
+const Dossie = lazy(() => import('./admin/Dossie'))
+const Conta = lazy(() => import('./views/Conta'))
+const Assistente = lazy(() => import('./admin/Assistente'))
+import { NavCtx, useRota } from './nav'
+import { ligacaoDe } from './lib/ligacao'
 import { useStore } from './store'
-import { EM_TESTE } from './firebase'
+import { ADMIN, EM_TESTE } from './firebase'
 import { useTema } from './tema'
 
-const ABAS = [
+const ABAS_ADMIN = [
+  ['painel', 'Painel', 'grid'],
+  ['candidaturas', 'Candidaturas', 'envio'],
+  ['assistente', 'Assistente', 'spark'],
+  ['textos', 'Textos', 'copy'],
+  ['dossie', 'Dossiê', 'user'],
+  ['explorar', 'Vagas', 'search', true],
+  ['analise', 'Análise', 'chart', true],
+  ['dados', 'Dados', 'cloud', true],
+  ['conta', 'Conta', 'user', true],
+]
+// No telemóvel só cabem cinco destinos: os restantes ficam em «Mais».
+const ABAS_CHANCHA = [
   ['descobrir', 'Descobrir', 'cards'],
   ['gostei', 'Gostei', 'heart'],
-  ['historico', 'Histórico', 'clock'],
+  ['candidaturas', 'Candidaturas', 'envio'],
+  ['historico', 'Histórico', 'clock', true],
   ['analise', 'Análise', 'chart'],
-  ['explorar', 'Vagas', 'search'],
-  ['progresso', 'Progresso', 'trophy'],
+  ['explorar', 'Vagas', 'search', true],
+  ['progresso', 'Progresso', 'trophy', true],
+  ['conta', 'Conta', 'user', true],
 ]
+const ABAS = ADMIN ? ABAS_ADMIN : ABAS_CHANCHA
+const CHAVES = ABAS.map(([k]) => k)
+const CHAVE = ADMIN ? 'swipe-vagas:aba-admin' : 'swipe-vagas:aba'
+const INICIAL = ADMIN ? 'painel' : 'descobrir'
 
 export default function App() {
-  const { toasts, dispensarToast, estado, s, auth, entrarComSenha } = useStore()
-  const [aba, setAba] = useState(() => { try { return localStorage.getItem('swipe-vagas:aba') || 'descobrir' } catch { return 'descobrir' } })
-  useEffect(() => { try { localStorage.setItem('swipe-vagas:aba', aba) } catch { /* ok */ } }, [aba])
-  const { tema, alternar } = useTema()
-  const nGostos = Object.values(s.decisoes).filter((d) => d.estado === 'like').length
+  const { toasts, dispensarToast, estado, s, vagasPorId } = useStore()
+  const { aba, id: focoId, irPara: mudar } = useRota(CHAVES, INICIAL, CHAVE)
+  const foco = useMemo(() => (focoId ? { aba, id: focoId } : null), [aba, focoId])
+  const [maisAberto, setMaisAberto] = useState(false)
+  const antes = useRef(aba)
+  const dir = useRef(0)
+  if (antes.current !== aba) { dir.current = Math.sign(ABAS.findIndex(([k]) => k === aba) - ABAS.findIndex(([k]) => k === antes.current)); antes.current = aba }
+  const nav = useMemo(() => ({ irPara: (a, id = null) => { mudar(a, id); setMaisAberto(false) }, foco }), [mudar, foco])
+  const { irPara } = nav
+  // Cada ecrã começa no topo, também quando se chega a ele com «Voltar».
+  useEffect(() => { window.scrollTo?.(0, 0); document.title = aba === 'explorar' ? 'Todas as vagas' : `${ABAS.find(([k]) => k === aba)?.[1]} · Vagas` }, [aba])
+  const { tema, alternar: trocarTema } = useTema()
+  const alternar = () => { const h = document.documentElement; h.classList.add('a-trocar'); trocarTema(); setTimeout(() => h.classList.remove('a-trocar'), 450) }
+  const nGostos = Object.values(s.decisoes).filter((d) => d.estado === 'like' && vagasPorId[d.id]).length
 
-  const Vista = { descobrir: Descobrir, gostei: Shortlist, historico: Historico, analise: Analise, explorar: Explorar, progresso: Progresso }[aba]
-
-  if (auth === 'precisa-senha' || auth === 'senha-errada') return <Entrada erro={auth === 'senha-errada'} entrar={entrarComSenha} />
+  const secundarias = ABAS.filter(([, , , sec]) => sec)
+  const Vista = { descobrir: Descobrir, gostei: Shortlist, candidaturas: Candidaturas, historico: Historico, analise: Analise, explorar: ADMIN ? VagasAdmin : Explorar, progresso: Progresso, painel: Painel, textos: Textos, dossie: Dossie, dados: Dados, conta: Conta, assistente: Assistente }[aba]
 
   return (
-    <div className={`app ${EM_TESTE ? 'modo-teste' : ''}`}>
+    <MotionConfig reducedMotion="user">
+    <NavCtx.Provider value={nav}>
+    <div className={`app ${EM_TESTE || ADMIN ? 'modo-teste' : ''} ${ADMIN ? 'modo-admin' : ''}`}>
       {EM_TESTE && <div className="faixa-teste">Perfil de teste: os dados da Chancha não são tocados</div>}
+      {ADMIN && !EM_TESTE && <div className="faixa-admin">Modo admin: estás a mexer nos dados reais da Chancha</div>}
       <nav className="nav" aria-label="Principal">
-        <div className="marca"><i><Icon nome="check" tam={16} fino={3} cor="#fff" /></i><span>Vagas</span>{EM_TESTE && <em className="selo-teste">teste</em>}</div>
-        {ABAS.map(([k, nome, ic]) => (
-          <button key={k} className={aba === k ? 'on' : ''} onClick={() => setAba(k)} aria-current={aba === k ? 'page' : undefined}>
+        <div className="marca"><i><Icon nome="check" tam={16} fino={3} cor="#fff" /></i><span>{ADMIN ? 'Admin' : 'Vagas'}</span>{EM_TESTE && <em className="selo-teste">teste</em>}</div>
+        {ABAS.map(([k, nome, ic, sec]) => (
+          <button key={k} className={`${aba === k ? 'on' : ''} ${sec ? 'so-desktop' : ''}`} onClick={() => irPara(k)} aria-current={aba === k ? 'page' : undefined}>
+            {aba === k && <motion.i layoutId="nav-pilula" className="nav-pilula" transition={{ type: 'spring', stiffness: 480, damping: 38 }} />}
             <Icon nome={ic} tam={22} preencher={false} />
             <span>{nome}</span>
-            {k === 'gostei' && nGostos > 0 && <em>{nGostos}</em>}
+            {k === 'gostei' && nGostos > 0 && <em key={nGostos} className="pop">{nGostos}</em>}
           </button>
         ))}
-        <div className={`ligacao ${estado}`} title={estado === 'sincronizado' ? 'Sincronizado com o Firestore' : estado === 'offline' ? 'Sem ligação: a guardar neste dispositivo' : 'A ligar ao Firestore'}>
-          <Icon nome="cloud" tam={16} /><span>{estado === 'sincronizado' ? 'Sincronizado' : estado === 'offline' ? 'Offline' : 'A ligar'}</span>
+        {secundarias.length > 0 && (
+          <button className={`so-movel ${secundarias.some(([k]) => k === aba) ? 'on' : ''}`} onClick={() => setMaisAberto(true)} aria-haspopup="dialog" aria-label="Mais destinos">
+            {secundarias.some(([k]) => k === aba) && <motion.i layoutId="nav-pilula" className="nav-pilula" transition={{ type: 'spring', stiffness: 480, damping: 38 }} />}
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="18.5" cy="12" r="1.2" fill="currentColor" /></svg>
+            <span>Mais</span>
+          </button>
+        )}
+        <div className={`ligacao ${estado}`} title={ligacaoDe(estado).longo}>
+          <Icon nome="cloud" tam={16} /><span>{ligacaoDe(estado).curto}</span>
         </div>
       </nav>
       <button className="tema-btn" onClick={alternar} aria-label={tema === 'escuro' ? 'Mudar para o modo claro' : 'Mudar para o modo escuro'} title={tema === 'escuro' ? 'Modo claro' : 'Modo escuro'}>
@@ -56,26 +105,21 @@ export default function App() {
         )}
       </button>
       <main className="conteudo">
-        <motion.div key={aba} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }}>
-          <Vista irPara={setAba} />
+        {(estado === 'offline' || estado === 'por enviar') && <div className="faixa-offline" role="status"><Icon nome="cloud" tam={14} /> {ligacaoDe(estado).longo}</div>}
+        <motion.div key={aba} initial={{ opacity: 0, x: dir.current * 28, y: dir.current ? 0 : 8 }} animate={{ opacity: 1, x: 0, y: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 38, opacity: { duration: 0.18 } }}>
+          <LimiteErro><Suspense fallback={<Esqueleto />}><Vista irPara={irPara} foco={foco} /></Suspense></LimiteErro>
         </motion.div>
       </main>
+      <Folha aberta={maisAberto} onFechar={() => setMaisAberto(false)} titulo="Mais destinos" largura={420}>
+        <ul className="mais-lista">
+          {secundarias.map(([k, nome, ic]) => (
+            <li key={k}><button onClick={() => irPara(k)} aria-current={aba === k ? 'page' : undefined}><Icon nome={ic} tam={22} preencher={false} /><span>{nome}</span><Icon nome="chevron" tam={16} /></button></li>
+          ))}
+        </ul>
+      </Folha>
       <Toasts toasts={toasts} fechar={dispensarToast} />
     </div>
-  )
-}
-
-function Entrada({ erro, entrar }) {
-  const [senha, setSenha] = useState('')
-  return (
-    <div className="entrada">
-      <form onSubmit={(e) => { e.preventDefault(); if (senha) entrar(senha) }}>
-        <h1>Vagas</h1>
-        <p className="sub">Escreve a palavra-passe. Fica guardada neste dispositivo.</p>
-        <input type="password" autoFocus autoComplete="current-password" placeholder="Palavra-passe" value={senha} onChange={(e) => setSenha(e.target.value)} />
-        {erro && <p className="entrada-erro">Palavra-passe errada. Tenta outra vez.</p>}
-        <button className="btn primario" type="submit">Entrar</button>
-      </form>
-    </div>
+    </NavCtx.Provider>
+    </MotionConfig>
   )
 }

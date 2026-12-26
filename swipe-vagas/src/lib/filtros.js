@@ -1,17 +1,18 @@
-import { diasAte, lerPrazo } from './format'
-import { familiaDe } from './model'
+import { diasAte, estaAberta } from './format'
+import { FAMILIAS, familiaDe } from './model'
+import { nivelPrioridade } from './prioridades'
+import { vagaContem } from './procura'
 
 export const FILTROS_INICIAIS = {
   pais: 'todos', // 'todos' | 'Portugal' | 'Estrangeiro' | nome do país
   familia: 'todas',
   veredicto: 'todos',
   incluirInativas: false,
-  ordem: 'aprendida',
+  ordem: 'rank',
   texto: '',
 }
 
 export const ORDENS = [
-  ['aprendida', 'Aprendida com as tuas decisões'],
   ['rank', 'Ranking do modelo'],
   ['prob', 'Probabilidade'],
   ['match', 'Match com o CV'],
@@ -20,20 +21,28 @@ export const ORDENS = [
   ['salario', 'Salário bruto estimado'],
 ]
 
+/** Filtros guardados numa visita anterior podem falar de áreas ou ordens que já não existem: esses voltam ao início. */
+export function filtrosValidos(f) {
+  const out = { ...FILTROS_INICIAIS, ...f }
+  if (out.familia !== 'todas' && !FAMILIAS.some(([n]) => n === out.familia)) out.familia = 'todas'
+  if (!ORDENS.some(([k]) => k === out.ordem)) out.ordem = 'rank'
+  return out
+}
+
+/** Quantos filtros estão a esconder ou a reordenar vagas (a pesquisa não conta). */
+export const filtrosAtivos = (f, base = FILTROS_INICIAIS) => Object.keys(base).filter((k) => k !== 'texto' && f[k] !== base[k]).length
+
 export function aplicarFiltros(vagas, f) {
   let out = vagas
-  if (!f.incluirInativas) out = out.filter((v) => v.ativa === 1)
+  if (!f.incluirInativas) out = out.filter((v) => estaAberta(v))
   if (f.pais === 'Portugal') out = out.filter((v) => v.pais === 'Portugal')
   else if (f.pais === 'Estrangeiro') out = out.filter((v) => v.pais !== 'Portugal')
   else if (f.pais !== 'todos') out = out.filter((v) => v.pais === f.pais)
   if (f.familia !== 'todas') out = out.filter((v) => familiaDe(v.area) === f.familia)
   if (f.veredicto !== 'todos') out = out.filter((v) => v.veredicto === f.veredicto)
-  if (f.texto) {
-    const t = f.texto.toLowerCase()
-    out = out.filter((v) => `${v.empresa} ${v.role} ${v.cidade} ${v.area}`.toLowerCase().includes(t))
-  }
+  if (f.texto?.trim()) out = out.filter((v) => vagaContem(v, f.texto))
   const cmp = {
-    rank: (a, b) => a.rank - b.rank,
+    rank: (a, b) => nivelPrioridade(a) - nivelPrioridade(b) || a.rank - b.rank,
     prob: (a, b) => (b.pEfetiva ?? b.prob) - (a.pEfetiva ?? a.prob),
     match: (a, b) => b.match - a.match,
     fit: (a, b) => b.fit - a.fit || a.rank - b.rank,
@@ -43,10 +52,9 @@ export function aplicarFiltros(vagas, f) {
       return va - vb || a.rank - b.rank
     },
     salario: (a, b) => (b.salMed ?? 0) - (a.salMed ?? 0),
-  }[f.ordem]
+  }[ORDENS.some(([k]) => k === f.ordem) ? f.ordem : 'rank']
   return [...out].sort(cmp)
 }
 
 export const paisesDe = (vagas) =>
-  [...new Set(vagas.map((v) => v.pais))].sort((a, b) => a.localeCompare(b, 'pt'))
-export { lerPrazo }
+  [...new Set(vagas.map((v) => v.pais).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt'))

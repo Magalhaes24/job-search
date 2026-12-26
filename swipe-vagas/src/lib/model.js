@@ -1,4 +1,5 @@
-import { diasAte } from './format'
+import { diasAte, estaAberta } from './format'
+import { simples } from './procura'
 
 export const RHO = 0.5
 
@@ -23,31 +24,37 @@ export const TAXAS_BASE = [
   ['Média', 0.12],
 ]
 
-/** Ordena as vagas gostadas por urgência e valor esperado. */
+const fraseDoPrazo = (dias) => (dias === 0 ? 'o prazo termina hoje' : dias === 1 ? 'o prazo termina amanhã' : `o prazo termina em ${dias} dias`)
+
+/** Ordena as vagas gostadas: primeiro as que ainda se podem enviar, dentro delas as marcadas como prioridade, e depois urgência × valor esperado. */
 export function recomendar(vagas) {
   return vagas
     .map((v) => {
       const dias = diasAte(v.deadline)
-      const ativa = v.ativa === 1 && !(dias != null && dias < 0)
+      const ativa = estaAberta(v)
       const valor = (v.pEfetiva ?? v.prob ?? 0) * ((v.fit ?? 3) / 5)
       let urgencia = 1
       if (dias != null && dias >= 0) urgencia = dias <= 7 ? 2 : dias <= 21 ? 1.5 : 1.15
       const razoes = []
-      if (dias != null && dias >= 0 && dias <= 21) razoes.push(`o prazo termina em ${dias} ${dias === 1 ? 'dia' : 'dias'}`)
+      if (v.star) razoes.push('a marcaste como prioridade')
+      if (dias != null && dias >= 0 && dias <= 21) razoes.push(fraseDoPrazo(dias))
       if ((v.fit ?? 0) >= 4.5) razoes.push('está no topo do teu interesse em private equity e finanças')
       if (v.chance === 'Boa') razoes.push('tem das melhores probabilidades da tua lista')
       if (v.qualidade === 'Verificada na página') razoes.push('a vaga foi verificada na página da empresa')
       if (v.lingua === 'PT') razoes.push('é em português, sem barreira de língua')
       return { v, dias, ativa, score: ativa ? valor * urgencia * (v.tipoEmpresa === 'Via de acesso' ? 0.5 : 1) : -1, razoes }
     })
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.ativa - a.ativa || (a.ativa ? !!b.v.star - !!a.v.star : 0) || b.score - a.score)
 }
 
+// Famílias de áreas, pela ordem em que se testam (sobre o texto sem acentos). A última apanha o resto.
 export const FAMILIAS = [
-  ['Private equity e VC', /private equity|venture|\bpe\b|pe \(|pe\)/i],
-  ['Banca de investimento e M&A', /ib \/|m&a|corporate finance|transações|advisory/i],
-  ['Mercados e gestão de ativos', /capital markets|asset|quant|mercados|research|esg/i],
-  ['Banca e risco', /banca|risco|seguros|instituição/i],
-  ['Consultoria, auditoria e outras', /.*/],
+  ['Private equity e VC', /private (equity|debt)|venture|capital de risco|\bpe\b|fund finance|\bfundos\b|investment team/],
+  ['Banca de investimento e M&A', /\bib\b|m&a|fusoes|corporate finance|banca de investimento|transacoes|advisory/],
+  ['Mercados e gestão de ativos', /capital markets|\basset|\bativos\b|quant|mercados|research|\besg\b|investimentos?\b|trading|bolsa/],
+  ['Consultoria e auditoria', /consultoria|auditoria|big 4/],
+  ['Finanças e contabilidade', /controlo de (gestao|custos)|controlling|fp&a|contabil|tesour|fiscal|contas a pagar|^(?!.*(risco|credito|compliance|banca|seguros|instituicao)).*financ/],
+  ['Banca, risco e compliance', /banca|banking|bancari|risco|credito|seguros|compliance|\bkyc\b|\baml\b|regula|instituicao financeira/],
+  ['Estratégia, operações e programas', /.*/],
 ]
-export const familiaDe = (area) => FAMILIAS.find(([, re]) => re.test(area || ''))[0]
+export const familiaDe = (area) => { const t = simples(area); return FAMILIAS.find(([, re]) => re.test(t))[0] }

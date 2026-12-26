@@ -6,18 +6,22 @@ service cloud.firestore {
     }
     function eChancha() { return email() == 'chancha@job-search.app'; }
     function eTeste() { return email() == 'teste@job-search.app'; }
+    // Quem faz as candidaturas por ela. A conta é criada pelo ecrã de admin do site.
+    function eAdmin() { return email() == 'admin@job-search.app'; }
 
-    // Cada utilizador só vê e escreve a sua própria árvore.
-    match /users/chancha/{document=**} {
-      allow read, write: if eChancha();
+    // Cada utilizador só vê e escreve a sua própria árvore. O admin acede às duas.
+    // A palavra-passe da conta «chancha» vai no código do site, por isso essa conta não é privada:
+    // o dossiê (morada, data de nascimento, telefone) só o admin o lê e escreve.
+    match /users/chancha/{colecao}/{id} {
+      allow read, write: if eAdmin() || (eChancha() && !(colecao == 'config' && id == 'dossie'));
     }
     match /users/teste/{document=**} {
-      allow read, write: if eTeste();
+      allow read, write: if eTeste() || eAdmin();
     }
-    // As vagas são partilhadas: os dois leem, só a Chancha altera.
+    // As vagas são partilhadas: todos leem; a Chancha e o admin alteram.
     match /vagas/{id} {
-      allow read: if eChancha() || eTeste();
-      allow write: if eChancha();
+      allow read: if eChancha() || eTeste() || eAdmin();
+      allow write: if eChancha() || eAdmin();
     }
   }
 }

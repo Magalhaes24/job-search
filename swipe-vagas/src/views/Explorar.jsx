@@ -67,7 +67,7 @@ export default function Explorar({ foco }) {
                 <span className="tab-tags">
                   {!estaAberta(v) && <span className="tag cinza">{prazoPassou(v) ? 'Prazo passado' : 'Fechada'}</span>}
                   <CatTag area={v.area} />
-                  <ChanceTag chance={v.chance} prob={v.pEfetiva ?? v.prob} />
+                  <ChanceTag chance={v.chance} semPct />
                 </span>
                 <span className="tab-bts">
                   <button className={`mini-b like ${d === 'like' ? 'on' : ''}`} aria-pressed={d === 'like'} onClick={() => decidir(v.id, d === 'like' ? 'none' : 'like', { avisar: true })} aria-label={`Gosto: ${v.empresa}`}><Icon nome="check" tam={15} fino={2.4} /></button>

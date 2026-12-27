@@ -33,12 +33,13 @@ export function Pontos({ valor, max = 5 }) {
   )
 }
 
-export function ChanceTag({ chance, prob }) {
+/** `semPct`: para quando a percentagem já está escrita ao lado. */
+export function ChanceTag({ chance, prob, semPct = false }) {
   if (!chance || chance === '—') return <span className="tag cinza">Sem estimativa</span>
   return (
     <span className="tag" style={{ '--c': chanceCor(chance) }}>
       <b />
-      Chance {chance.toLowerCase()} · {fmtPct(prob)}
+      Chance {chance.toLowerCase()}{!semPct && ` · ${fmtPct(prob)}`}
     </span>
   )
 }

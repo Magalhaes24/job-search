@@ -10,7 +10,7 @@ export default function VagaCard({ v }) {
     <div className="carta-vaga" style={estiloEmpresa(v.empresa)} data-ini={iniciais(v.empresa).letra}>
       <div className="cv-topo">
         <CatTag area={v.area} />
-        <ChanceTag chance={v.chance} prob={v.pEfetiva ?? v.prob} />
+        <ChanceTag chance={v.chance} semPct />
       </div>
       <div className="cv-marca"><Monograma empresa={v.empresa} tam={44} /><h3 className="cv-empresa">{v.empresa}</h3></div>
       <p className="cv-role">{v.role}</p>

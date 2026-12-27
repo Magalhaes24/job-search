@@ -60,6 +60,12 @@ export function prazoLegivel(txt) {
   return `Termina em ${dias} dias`
 }
 
+/** Dias de calendário desde um instante: 0 é hoje, 1 é ontem. */
+export const diasPassados = (ts, agora = new Date()) => {
+  const meiaNoite = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate())
+  return Math.round((meiaNoite(agora) - meiaNoite(new Date(ts))) / 86400000)
+}
+
 export const dataCurta = (ts) =>
   new Date(ts).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })
 

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import FolhaVaga from '../components/FolhaVaga'
+import { SemResposta } from '../components/ProximosPassos'
 import { ChanceTag, Contador, Seccao } from '../components/Pecas'
 import { useStore } from '../store'
-import { nomeVeredicto } from '../lib/vaga'
 import { useNav } from '../nav'
-import { dataCurta, horaCurta, prazoLegivel } from '../lib/format'
-import { diasDesde, emCurso, etapaDe, foiEnviada, maxOrdem } from '../lib/pipeline'
+import { dataCurta, diasPassados, horaCurta, prazoLegivel } from '../lib/format'
+import { emCurso, etapaDe, foiEnviada, maxOrdem } from '../lib/pipeline'
+import { linhasDe, proximosPassos } from '../lib/passos'
 import { recomendar } from '../lib/model'
 import { temTextos } from '../lib/textos'
 import { BarraLote, Caixa, linhaAnim, Dicas, Vazio, useAtalhos, useDesfazer, useGuardado } from './pecas'
@@ -34,7 +35,7 @@ export default function Painel() {
   const [mais, setMais] = useState(false)
   const [quem, setQuem] = useGuardado('painel-quem', 'todos')
 
-  const likes = useMemo(() => Object.values(s.decisoes).filter((d) => d.estado === 'like' && vagasPorId[d.id]).map((d) => ({ ...vagasPorId[d.id], star: d.star })), [s.decisoes, vagasPorId])
+  const likes = useMemo(() => Object.values(s.decisoes).filter((d) => d.estado === 'like' && vagasPorId[d.id]).map((d) => ({ ...vagasPorId[d.id], star: d.star, gostouEm: d.ts })), [s.decisoes, vagasPorId])
   const rec = useMemo(() => recomendar(likes), [likes])
   const porFazer = rec.filter((r) => r.ativa && !foiEnviada(s.candidaturas[r.v.id]))
   const visiveis = mais ? porFazer : porFazer.slice(0, 12)
@@ -48,13 +49,9 @@ export default function Painel() {
     recentes.forEach((e) => { const r = diaRotulo(e.ts); const g = m[m.length - 1]; if (g?.r === r) g.l.push(e); else m.push({ r, l: [e] }) })
     return m
   }, [recentes])
-  const seguimentos = useMemo(
-    () => Object.values(s.candidaturas)
-      .filter((c) => vagasPorId[c.id] && emCurso(c) && !c.seguimentoEnviado && c.seguimento && ['enviada', 'em-analise'].includes(c.estado) && diasDesde(c.seguimento) > 0)
-      .map((c) => ({ c, v: vagasPorId[c.id], atraso: diasDesde(c.seguimento) }))
-      .sort((a, b) => b.atraso - a.atraso),
-    [s.candidaturas, vagasPorId],
-  )
+  const passos = useMemo(() => proximosPassos(linhasDe({ decisoes: s.decisoes, candidaturas: s.candidaturas }, vagasPorId)), [s.decisoes, s.candidaturas, vagasPorId])
+  const seguimentos = passos.filter((p) => p.tipo === 'seguimento' && p.dias > 0)
+  const caladas = passos.filter((p) => p.tipo === 'silencio')
   const feitoSeguimento = (id) => {
     const antes = s.candidaturas[id]
     const ev = atualizarCandidatura(id, { seguimentoEnviado: true })
@@ -117,7 +114,7 @@ export default function Painel() {
       {seguimentos.length > 0 && (
         <Seccao titulo="Seguimentos em atraso" sub="Candidaturas enviadas há mais de uma semana, sem seguimento">
           <ul className="lista-trabalho ad-lista">
-            {seguimentos.map(({ v, atraso }) => (
+            {seguimentos.map(({ v, dias: atraso }) => (
               <li key={v.id}>
                 <button className="lt-info" onClick={() => setDet(v.id)}><b>{v.empresa}</b><span>{v.role}</span><small><span className="ad-urgente">Há {atraso} {atraso === 1 ? 'dia' : 'dias'}</span> · {s.textos[v.id]?.ficheiros?.emailSeguimento ? 'email pronto' : 'sem email de seguimento'}</small></button>
                 <div className="lt-acoes">
@@ -127,6 +124,12 @@ export default function Painel() {
               </li>
             ))}
           </ul>
+        </Seccao>
+      )}
+
+      {caladas.length > 0 && (
+        <Seccao titulo="Sem resposta" sub="Candidaturas caladas há mais de seis semanas, ou duas semanas depois do seguimento">
+          <SemResposta passos={caladas} onAbrir={setDet} />
         </Seccao>
       )}
 
@@ -148,12 +151,13 @@ export default function Painel() {
               {visiveis.map(({ v, dias }, i) => {
                 const c = s.candidaturas[v.id]
                 const pronto = temTextos(s.textos[v.id])
+                const parada = diasPassados(v.gostouEm)
                 return (
                   <motion.li key={v.id} {...linhaAnim(i, 48)} className={`${sel.has(v.id) ? 'sel' : ''} ${i === f ? 'foco' : ''}`} onMouseDown={() => setFoco(i)}>
                     <Caixa marcada={sel.has(v.id)} onChange={(on) => alterna(v.id, on)} rotulo={`Selecionar ${v.empresa}`} />
                     <button className="lt-info" onClick={() => setDet(v.id)}>
                       <b>{v.empresa}</b><span>{v.role}</span>
-                      <small>{etapaDe(c).nome} · <em className={pronto ? 'ok' : 'falta'}>{pronto ? 'textos prontos' : 'sem textos'}</em> · {dias != null && dias >= 0 ? <span className={dias <= 7 ? 'ad-urgente' : ''}>{prazoLegivel(v.deadline)}</span> : nomeVeredicto(v.veredicto)}</small>
+                      <small>{etapaDe(c).nome} · <em className={pronto ? 'ok' : 'falta'}>{pronto ? 'textos prontos' : 'sem textos'}</em> · {dias != null && dias >= 0 ? <span className={dias <= 7 ? 'ad-urgente' : ''}>{prazoLegivel(v.deadline)}</span> : <span className={parada >= 14 ? 'ad-urgente' : ''}>{parada > 0 ? `gostou há ${parada} ${parada === 1 ? 'dia' : 'dias'}` : 'gostou hoje'}</span>}</small>
                     </button>
                     <ChanceTag chance={v.chance} prob={v.pEfetiva ?? v.prob} />
                     <div className="lt-acoes">

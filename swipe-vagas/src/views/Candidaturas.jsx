@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import FolhaVaga from '../components/FolhaVaga'
+import ProximosPassos from '../components/ProximosPassos'
 import Icon from '../components/Icons'
 import { ChanceTag, Contador, Explicacao, Monograma, Pesquisa, Seccao, Vazio } from '../components/Pecas'
 import { estiloEmpresa, familiaCor } from '../lib/marca'
@@ -9,7 +10,7 @@ import { ADMIN } from '../firebase'
 import { diasAte, estaAberta, fmtPct } from '../lib/format'
 import { t } from '../lib/papel'
 import { vagaContem } from '../lib/procura'
-import { dataDiaMes, proximosPassos } from '../lib/passos'
+import { dataDiaMes, linhasDe, proximosPassos } from '../lib/passos'
 import { ETAPA, diasDesde, emCurso, etapaDe, foiEnviada, funil, maxOrdem } from '../lib/pipeline'
 
 const COLUNAS = ['por-enviar', 'em-preparacao', 'enviada', 'em-analise', 'teste', 'entrevista', 'final', 'oferta', 'aceite']
@@ -60,20 +61,7 @@ export default function Candidaturas() {
   const [det, setDet] = useState(null)
   const [verEnc, setVerEnc] = useState(false)
 
-  const linhas = useMemo(() => {
-    const ids = new Set()
-    const out = []
-    const add = (id) => {
-      const v = vagasPorId[id]
-      if (!v || ids.has(v.id)) return
-      ids.add(v.id)
-      const c = s.candidaturas[v.id]
-      out.push({ v, c, estado: c?.estado && ETAPA[c.estado] ? c.estado : 'por-enviar' })
-    }
-    Object.values(s.decisoes).filter((d) => d.estado === 'like').forEach((d) => add(d.id))
-    Object.keys(s.candidaturas).forEach((id) => add(Number(id)))
-    return out
-  }, [s.decisoes, s.candidaturas, vagasPorId])
+  const linhas = useMemo(() => linhasDe({ decisoes: s.decisoes, candidaturas: s.candidaturas }, vagasPorId), [s.decisoes, s.candidaturas, vagasPorId])
 
   // Dentro de cada fase: primeiro as que ainda estão abertas, depois as mexidas há menos tempo.
   const fechada = (l) => ['por-enviar', 'em-preparacao'].includes(l.estado) && !estaAberta(l.v)
@@ -102,6 +90,8 @@ export default function Candidaturas() {
         </div>
       </header>
 
+      <ProximosPassos passos={passos} onAbrir={setDet} />
+
       <div className="kpis">
         <div><b><Contador valor={nLike} /></b><small>{t('vagas de que gostaste', 'vagas de que gostou')}{nPass ? `, em ${nLike + nPass} decididas` : ''}</small></div>
         <div><b><Contador valor={porCandidatar} /></b><small>por candidatar, ainda abertas</small></div>
@@ -110,23 +100,6 @@ export default function Candidaturas() {
         <div><b><Contador valor={entrevistas} /></b><small>chegaram a entrevista</small></div>
         <div><b>{taxaResposta != null ? fmtPct(taxaResposta, 0) : '—'}</b><small>já tiveram resposta</small></div>
       </div>
-
-      {passos.length > 0 && (
-        <Seccao titulo="Próximos passos" sub="O que merece atenção primeiro">
-          <ul className="passos">
-            {passos.slice(0, 8).map((p) => (
-              <li key={p.k}>
-                <button onClick={() => setDet(p.v.id)}>
-                  <i className={`ponto-p ${p.tom}`} />
-                  <span><b>{p.v.empresa}</b><small>{p.v.role}</small></span>
-                  <em>{p.texto}</em>
-                  <Icon nome="chevron" tam={16} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Seccao>
-      )}
 
       <Seccao titulo="Quadro" sub="Cada coluna é uma fase. Abre uma vaga para a mudar de fase.">
         {ADMIN && (

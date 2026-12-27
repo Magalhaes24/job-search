@@ -9,6 +9,7 @@ import { conversarComReserva } from './ollama'
 import { corrigir, REGRAS_ESTILO, verificar } from './estilo'
 import { gerarCaso } from './casos'
 import { guardaFactos, regrasHumanizador } from './humanizador'
+import { MODELO_SEGUIMENTO } from './seguimento'
 
 /* ---------------- papéis e modelos ---------------- */
 
@@ -146,7 +147,7 @@ const factosParaTipo = (tipo, factos) => {
 // Modelos de estrutura e tom para os textos curtos. Os modelos de linguagem erram menos com um exemplo à frente.
 const MODELOS_CURTOS = {
   pt: {
-    seguimento: 'Candidatei-me à função de {role} na {empresa} e escrevo para saber se a candidatura foi recebida e se há novidades sobre o processo.\n\nContinuo muito interessada na função e fico disponível para enviar qualquer informação adicional.',
+    seguimento: MODELO_SEGUIMENTO.pt,
     agradecimento: 'Obrigada pelo tempo dedicado à entrevista para a função de {role} na {empresa}.{tema}\n\nA conversa reforçou o meu interesse na função. Fico disponível para qualquer informação adicional.',
     confirmarEntrevista: 'Obrigada pelo convite para a entrevista para a função de {role} na {empresa}.{data} Fico disponível para qualquer esclarecimento prévio.',
     pedidoConversa: 'Sou estudante de Economia na Nova SBE e termino o curso em janeiro de 2027. Escrevo porque tenho interesse na área de {area} da {empresa}.\n\nSe lhe for possível, gostaria de ter uma conversa de 15 minutos, por chamada ou vídeo, à hora que lhe for mais conveniente, para conhecer melhor o seu trabalho.',
@@ -154,7 +155,7 @@ const MODELOS_CURTOS = {
     linkedin: 'Olá, sou estudante de Economia na Nova SBE e tenho interesse na área de {area}. Gostava de me ligar à sua rede.',
   },
   en: {
-    seguimento: 'I applied for the {role} position at {empresa} and am writing to check that my application was received and whether there is any news on the process.\n\nI remain very interested in the role and can send any further information you need.',
+    seguimento: MODELO_SEGUIMENTO.en,
     agradecimento: 'Thank you for the time you gave me in the interview for the {role} position at {empresa}.{tema}\n\nThe conversation strengthened my interest in the role. I can provide any further information you need.',
     confirmarEntrevista: 'Thank you for the invitation to interview for the {role} position at {empresa}.{data} I am happy to answer any question beforehand.',
     pedidoConversa: 'I am an Economics student at Nova SBE and I finish my degree in January 2027. I am writing because I am interested in the {area} area at {empresa}.\n\nIf you have the time, I would value a 15-minute call or video chat, whenever suits you best, to learn more about your work.',

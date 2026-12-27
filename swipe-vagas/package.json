@@ -5,10 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:emulador": "vite --mode emulador --port 5174 --no-open",
+    "emulador": "node scripts/emulador.mjs auth,firestore",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "testar": "vitest run",
+    "testar:regras": "node scripts/emulador.mjs firestore tests/regras-firestore.mjs",
+    "testar:copia": "node scripts/emulador.mjs firestore tests/copia-firestore.mjs",
+    "testar:navegador": "node scripts/emulador.mjs auth,firestore tests/browser/todos.mjs",
     "vagas": "python scripts/export_vagas.py",
     "deploy": "npm run build && firebase deploy --only hosting,firestore"
   },

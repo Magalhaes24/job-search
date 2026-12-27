@@ -43,7 +43,7 @@ export default function Explorar({ foco }) {
         <div><h1>Todas as vagas</h1><p className="sub">{lista.length === vagas.length ? `${vagas.length} vagas` : `${lista.length} de ${vagas.length} vagas`}. Procura, compara e decide sem passar pelo baralho.</p></div>
         <button className="icone-btn" onClick={() => setFA(true)} aria-label={nFiltros ? `Filtros, ${nFiltros} em uso` : 'Filtros'}><Icon nome="filter" />{nFiltros > 0 && <i className="ponto-n">{nFiltros}</i>}</button>
       </header>
-      <Pesquisa larga valor={f.texto} onChange={(texto) => setF({ ...f, texto })} rotulo="Pesquisar empresa, função, cidade ou área" />
+      <Pesquisa larga valor={f.texto} onChange={(texto) => setF({ ...f, texto })} rotulo="Empresa, função, cidade ou área" />
       <div className="barra-ferr">
         <Segmentos rotulo="Que vagas mostrar" valor={decisao} onChange={setDecisao} opcoes={[['todas', 'Todas', conta('todas')], ['novas', 'Por decidir', conta('novas')], ['like', 'Gostei', conta('like')], ['pass', 'Passei', conta('pass')]]} />
       </div>

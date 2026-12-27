@@ -94,7 +94,7 @@ export default function Progresso() {
 
       <Seccao titulo="Dados e sincronização">
         <ul className="def">
-          <li><span>Estado</span><b className={`estado ${estado}`}>{ligacaoDe(estado).longo}</b></li>
+          <li><span>Estado</span><b className={`estado ${ligacaoDe(estado).classe}`}>{ligacaoDe(estado).longo}</b></li>
           <li><span>Utilizador</span><b>{USER_ID} {auth === 'ok' ? '(autenticado)' : auth === 'sem-auth' ? '(sem autenticação ativa)' : ''}</b></li>
           <li><span>Vagas na aplicação</span><b>{vagas.length}</b></li>
         </ul>

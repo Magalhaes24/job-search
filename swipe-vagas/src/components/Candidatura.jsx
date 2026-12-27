@@ -31,8 +31,11 @@ function CampoTexto({ valor, onGravar, ...props }) {
   }).current
   useEffect(() => { if (porGravar.current == null) setV(valor || '') }, [valor])
   useEffect(() => {
+    // No telemóvel, ao mudar de app, muitas vezes só chega o «visibilitychange» e a página é morta a seguir.
+    const aoEsconder = () => { if (document.visibilityState === 'hidden') despejar() }
     window.addEventListener('pagehide', despejar)
-    return () => { window.removeEventListener('pagehide', despejar); despejar() }
+    document.addEventListener('visibilitychange', aoEsconder)
+    return () => { window.removeEventListener('pagehide', despejar); document.removeEventListener('visibilitychange', aoEsconder); despejar() }
   }, [despejar])
   const escrever = (e) => {
     setV(e.target.value)

@@ -8,10 +8,34 @@ import { COLUNAS, exportarExcel, lerExcel, modeloExcel, planearImportacao } from
 import { ETAPA } from '../lib/pipeline'
 import { hojeISO } from '../lib/format'
 import { ligacaoDe } from '../lib/ligacao'
+import { dataCurta, horaCurta } from '../lib/format'
+import { lerFalhas } from '../falhas'
 import { BotaoEstado, useDesfazer } from './pecas'
 
 const ROTULO = { nova: 'Nova', atualiza: 'Atualiza', igual: 'Igual', ignorada: 'Ignorada', fase: 'Fase' }
 const CHAVES_AVISO = [['pais', 'país'], ['link', 'link'], ['deadline', 'prazo']]
+
+/** O que rebentou no site, em qualquer dispositivo. Sem isto, só se sabia se a Chancha se queixasse. */
+function Falhas() {
+  const [lista, setLista] = useState(null)
+  useEffect(() => { let vivo = true; lerFalhas().then((l) => vivo && setLista(l), () => vivo && setLista('erro')); return () => { vivo = false } }, [])
+  return (
+    <Seccao titulo="Falhas do site" sub="Erros registados nos dispositivos de quem usa o site">
+      {lista === null ? <p className="nota-peq">A ler…</p>
+        : lista === 'erro' ? <p className="nota-peq">Não consegui ler o registo. Confirma a ligação e volta a abrir este ecrã.</p>
+          : !lista.length ? <p className="nota-peq">Nenhuma falha registada.</p>
+            : (
+              <ul className="def ad-falhas">
+                {lista.map((f) => (
+                  <li key={f.ts}>
+                    <details><summary><b>{f.mensagem}</b><span>{dataCurta(f.ts)}, {horaCurta(f.ts)} · {f.ecra || 'ecrã desconhecido'}</span></summary><pre>{`${f.pilha || ''}\n\n${f.browser || ''}\n${f.versao || ''}`.trim()}</pre></details>
+                  </li>
+                ))}
+              </ul>
+            )}
+    </Seccao>
+  )
+}
 
 /** Botão que pede confirmação no próprio lugar, sem diálogos do browser. */
 function Confirmar({ texto, aviso, onConfirmar, className = 'btn leve' }) {
@@ -186,7 +210,7 @@ export default function Dados() {
 
       <Seccao titulo="Sincronização">
         <ul className="def">
-          <li><span>Estado</span><b className={`estado ${estado}`}><i className="ad-dot" />{ligacaoDe(estado).longo}</b></li>
+          <li><span>Estado</span><b className={`estado ${ligacaoDe(estado).classe}`}><i className="ad-dot" />{ligacaoDe(estado).longo}</b></li>
           <li><span>Dados de</span><b>{USER_ID} {auth === 'ok' ? '(autenticado)' : '(sem autenticação ativa)'}</b></li>
           <li><span>Vagas</span><b>{vagas.length}</b></li>
         </ul>
@@ -195,6 +219,7 @@ export default function Dados() {
           {ADMIN_PRECISA_LOGIN && <button className="btn leve" onClick={() => sairAdmin().then(() => window.location.reload())}>Terminar sessão de admin</button>}
         </div>
       </Seccao>
+      <Falhas />
       {barra}
     </div>
     </MotionConfig>

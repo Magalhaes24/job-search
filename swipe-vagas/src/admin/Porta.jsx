@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MotionConfig, motion, useAnimationControls } from 'framer-motion'
 import Icon from '../components/Icons'
-import { ADMIN_PRECISA_LOGIN, adminAtual, entrarAdmin } from '../firebase'
+import { ADMIN_PRECISA_LOGIN, adminAtual, aoMudarAdmin, entrarAdmin } from '../firebase'
 
 /** Ecrã de entrada do admin. A palavra-passe não está no código: é a que definires na primeira vez. */
 export default function Porta({ children }) {
@@ -16,7 +16,15 @@ export default function Porta({ children }) {
 
   useEffect(() => {
     if (!ADMIN_PRECISA_LOGIN) return
-    adminAtual().then((x) => { setOk(x); setA(false) }).catch(() => setA(false))
+    let sair = () => {}
+    let vivo = true
+    adminAtual().then((x) => {
+      if (!vivo) return
+      setOk(x)
+      setA(false)
+      sair = aoMudarAdmin(setOk)
+    }).catch(() => vivo && setA(false))
+    return () => { vivo = false; sair() }
   }, [])
 
   const submeter = async (e) => {

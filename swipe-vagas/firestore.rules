@@ -10,18 +10,21 @@ service cloud.firestore {
     function eAdmin() { return email() == 'admin@job-search.app'; }
 
     // Cada utilizador só vê e escreve a sua própria árvore. O admin acede às duas.
-    // A palavra-passe da conta «chancha» vai no código do site, por isso essa conta não é privada:
+    // A conta «chancha» entra no site sem pedir nada, por isso não serve para guardar o que é privado:
     // o dossiê (morada, data de nascimento, telefone) só o admin o lê e escreve.
+    // Pela mesma razão, essa conta não apaga nada que o site não precise de apagar: decisões, textos e perfil ficam.
     match /users/chancha/{colecao}/{id} {
-      allow read, write: if eAdmin() || (eChancha() && !(colecao == 'config' && id == 'dossie'));
+      allow read, create, update: if eAdmin() || (eChancha() && !(colecao == 'config' && id == 'dossie'));
+      allow delete: if eAdmin() || (eChancha() && colecao in ['candidaturas', 'eventos']);
     }
     match /users/teste/{document=**} {
       allow read, write: if eTeste() || eAdmin();
     }
-    // As vagas são partilhadas: todos leem; a Chancha e o admin alteram.
+    // As vagas são partilhadas: todos leem; a Chancha e o admin alteram. O site esconde vagas, nunca as apaga.
     match /vagas/{id} {
       allow read: if eChancha() || eTeste() || eAdmin();
-      allow write: if eChancha() || eAdmin();
+      allow create, update: if eChancha() || eAdmin();
+      allow delete: if eAdmin();
     }
   }
 }

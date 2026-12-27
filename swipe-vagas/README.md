@@ -49,6 +49,7 @@ As regras de `firestore.rules` tratam os dois separadamente: cada um só acede a
   - **Textos**: editor por vaga, importação da pasta `saidas` do gerador, comandos prontos.
   - **Dados**: importar e exportar Excel (vagas, decisões, candidaturas), cópia JSON, sincronização.
 - Para o admin funcionar na versão da Chancha: publica de novo as regras (`firestore.rules`), ativa Email/palavra-passe no Firebase e abre `?modo=admin`. Na primeira vez pede para criar a palavra-passe (conta `admin@job-search.app`, a palavra-passe não está no código). Faz isto logo, porque quem criar a conta primeiro fica com ela.
+- A sessão de admin é separada da do site: podem estar os dois abertos no mesmo browser.
 - Em teste: `?perfil=teste&modo=admin` (não pede palavra-passe e não mexe nos dados dela). As vagas são partilhadas, por isso criar ou editar vagas só grava no Firestore com a conta de admin ou da Chancha.
 
 ## Como se usa (Chancha)
@@ -70,7 +71,10 @@ users/chancha/textos/{idVaga}         cartas, emails e fichas preparados pelo ad
 users/chancha/conquistas/{id}         conquistas desbloqueadas
 vagas/{idVaga}                        as vagas do código (semeadas na primeira abertura) e as acrescentadas depois
 users/chancha/config/dossie           dados dos formulários (só a conta de admin lê e escreve)
+users/chancha/falhas/{hora}           erros do site nos dispositivos dela (o admin vê-os em Dados)
 ```
+
+Nas candidaturas, `campos` guarda a hora de cada campo alterado. É o que deixa a Chancha escrever uma nota enquanto o admin muda a fase, sem que uma alteração apague a outra. Um script que grave sem `campos` conta como alteração do registo inteiro.
 
 As vagas estão também no código (`src/data/vagas.json`), por isso o site abre mesmo sem rede. Se editares uma vaga no Firestore, essa versão passa à frente da do código.
 
@@ -78,8 +82,57 @@ As vagas estão também no código (`src/data/vagas.json`), por isso o site abre
 
 - Cada ecrã tem endereço próprio (`#/candidaturas`) e cada vaga também (`#/explorar/318`). «Partilhar», no detalhe, copia esse endereço. O botão de recuar do browser fecha a vaga aberta.
 - No telemóvel, «Adicionar ao ecrã principal» instala o site com ícone próprio.
-- Sem rede, tudo funciona e segue quando a rede voltar. Se houver rede mas o servidor não confirmar em 10 segundos, aparece «Por enviar».
+- Sem rede, tudo funciona e segue quando a rede voltar. Se houver rede mas o servidor não confirmar nada em 8 segundos, aparece «Por enviar» e o site refaz a ligação sozinho.
+- Depois da primeira visita, o site abre mesmo sem rede nenhuma: fica guardado no dispositivo (`src/sw.js`). Quando sai uma versão nova, aparece «Há uma versão nova do site», com um botão para atualizar.
 - O plano grátis do Firestore dá 20 mil gravações por dia, e renova à meia-noite do Pacífico (08:00 em Lisboa). Gravações de muitos registos vão em lote (`escreverLista`, em `src/store.jsx`).
+
+## Cópias de segurança
+
+`node scripts/copia-seguranca.mjs --automatica` guarda em `copias/automaticas/` tudo o que o site tem no Firestore: vagas, decisões, candidaturas, textos, eventos, conquistas e perfil. É o comando que o Agendador de Tarefas do Windows corre uma vez por dia. Só lê do servidor.
+
+- Ficam as 14 mais recentes. As que fizeres à mão, sem `--automatica`, vão para `copias/` e nunca são apagadas.
+- Cada vez que corre, escreve uma linha em `copias/automaticas/registo.txt`. Se falhar, aparece também um aviso do Windows. Não te guies pelo «Resultado da última execução» do Agendador, que diz sempre que correu bem.
+- Sem rede, tenta três vezes, com um minuto de intervalo, e depois dá erro.
+- Se o servidor tiver muito menos do que na última cópia (uma coleção vazia, ou mais de metade dos registos em falta), não grava nem apaga nada, e volta a avisar todos os dias. Se a perda foi de propósito, corre uma vez com `--aceitar-perdas`.
+- Não entram o dossiê, que só o admin lê (a cópia dele é `dados-privados/dossie.json`, feita à mão), nem o registo de erros do site.
+
+A pasta tem dados pessoais e está fora do git.
+
+### Pôr no Agendador
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/agendar-copia.ps1
+```
+
+Mostra o que ia criar. Com `-Criar`, cria a tarefa: todos os dias às 21:00 ou, se o computador estiver desligado, quando voltar a ligar. `-Hora 13:00` muda a hora e `-Remover` tira a tarefa. Se mudares o projeto de pasta, corre outra vez com `-Criar`.
+
+### Repor uma cópia
+
+Se os dados desaparecerem do servidor, abre primeiro o site no telemóvel da Chancha, com rede: ele volta a enviar o que lá tem, que pode ser mais recente do que a cópia. Depois, nesta pasta:
+
+1. `node scripts/repor-copia.mjs` lista as cópias e quantos registos tem cada uma.
+2. `node scripts/repor-copia.mjs ultima` compara a mais recente com o servidor e mostra o que ia mudar. Não grava nada. Em vez de `ultima` podes dar o caminho de outra cópia, entre aspas se tiver espaços.
+3. `node scripts/repor-copia.mjs ultima --gravar` grava os registos que faltam no servidor e volta a ler tudo para confirmar.
+
+O que já existe no servidor fica como está, mesmo que seja diferente da cópia. Para voltar à versão da cópia, por exemplo depois de um script estragar textos, junta `--trocar`. Convém dizer em que coleções, com `--so`:
+
+```
+node scripts/repor-copia.mjs ultima --so textos --trocar
+node scripts/repor-copia.mjs ultima --so textos --trocar --gravar
+```
+
+Os registos trocados levam a hora atual, para os dispositivos os aceitarem. Por isso, uma decisão trocada aparece no Histórico no dia da reposição.
+
+O comando nunca apaga: um registo que só exista no servidor continua lá, e uma candidatura removida depois da cópia volta a aparecer. Antes de gravar, guarda o estado do servidor em `copias/antes-de-repor-<data>.json`. Para desfazer uma troca, repõe esse ficheiro com `--trocar`.
+
+Para ensaiar sem tocar nos dados verdadeiros, deixa `npm run emulador` aberto num terminal e, noutro (PowerShell):
+
+```
+$env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
+node scripts/repor-copia.mjs copias/automaticas/<ficheiro>.json --gravar
+```
+
+A linha «Destino» diz sempre se são os dados verdadeiros ou o Firebase local. Nesse terminal, só a cópia, a reposição, `corrigir-textos.mjs` e `esconder-nao-vistas.mjs` vão para o local. Os outros scripts continuam a gravar nos dados verdadeiros, por isso fecha-o no fim.
 
 ## Atualizar as vagas
 
@@ -101,7 +154,30 @@ npm run deploy
 
 O `firebase.json` já traz a configuração: a página principal nunca fica em cache, e os ficheiros de `assets/` ficam um ano, porque mudam de nome a cada versão. Se alguém tiver o site aberto durante um deploy, a página recarrega sozinha quando pedir um ficheiro que já não existe.
 
-Antes de publicar: `npm test`.
+Antes de publicar, corre os quatro grupos de testes (ver «Testes»).
+
+Se um dia for preciso desligar o funcionamento sem rede, publica um `sw.js` só com `self.addEventListener('activate', () => self.registration.unregister())`. Apagar o ficheiro não chega: os dispositivos ficavam com o antigo.
+
+## Testes
+
+Nenhum toca nos dados verdadeiros. Os três últimos usam um Firebase local (precisam do Java) com um projeto «demo-», que não tem forma de chegar ao verdadeiro.
+
+```
+npm test                    regras de sincronização, prazos, preferências (segundos)
+npm run testar:regras       quem pode ler, gravar e apagar o quê no Firestore
+npm run testar:copia        cópia de segurança, limpeza e reposição (meio minuto)
+npm run testar:navegador    o site inteiro no Edge ou no Chrome, sem janela (um a dois minutos)
+```
+
+O `testar:navegador` corre cinco ficheiros de `tests/browser/`:
+
+- `falhas.mjs`: sem rede, servidor apagado, dois dispositivos, dois perfis, entrada falhada, versão nova.
+- `ligacao.mjs`: uma ligação que morre sem avisar, como num túnel, a gravar, a apagar e sem nada por enviar.
+- `admin.mjs`: criar a conta, entrar, trabalhar ao mesmo tempo que a Chancha (também na mesma candidatura), sair.
+- `macaco.mjs`: toques ao acaso no site e no admin com a rede a cair. No fim, os dois dispositivos e o servidor têm de ter o mesmo. `SEMENTE=123` parte dos mesmos toques.
+- `ecras.mjs`: todos os ecrãs em seis larguras. Com `IMAGENS=pasta` guarda imagens.
+
+Para experimentar à mão: `npm run emulador` num terminal e `npm run dev:emulador` noutro. Fecha-os antes do `testar:navegador`, que arranca o seu próprio Firebase.
 
 ## Ligação ao gerador de candidaturas
 
@@ -132,7 +208,7 @@ O guia está em `docs/PROCESSO.md`. Em resumo:
 - `node scripts/verificar-vagas.mjs --gravar` confirma se as ligações das vagas ainda abrem e põe um selo «Ligação verificada» no detalhe.
 - `node scripts/marcar-fechadas.mjs <lista.json> --gravar` deixa vagas fechadas visíveis, inativas e com nota do motivo (exemplo: `scripts/fechadas-2026-12-26.json`).
 - `node scripts/marcar-enviada.mjs <id>` regista uma candidatura enviada. `node scripts/adicionar-vagas.mjs --gravar` acrescenta vagas encontradas à mão.
-- `node scripts/copia-seguranca.mjs` guarda uma cópia do Firestore em `copias/`. A pasta tem dados pessoais e está fora do git.
+- `node scripts/copia-seguranca.mjs` guarda uma cópia do Firestore em `copias/`, além da automática (ver «Cópias de segurança»). Faz uma antes de mexer em muitos registos.
 - `node scripts/esconder-nao-vistas.mjs --gravar` esconde as vagas que a Chancha ainda não viu (sem gosto, passagem, estrela ou candidatura). Voltam pelo admin, em «escondidas». Com `--ate <id>` só mexe até esse número.
 - `node scripts/corrigir-textos.mjs <lista.json> --aplicar` corrige textos de vagas no Firestore. Só muda um campo se lá estiver o texto antigo. A lista tem a forma `{ id: { campo: { de, para } } }`.
 - `node scripts/startups-scan.mjs` procura vagas nas páginas de emprego de cerca de 350 startups. `node scripts/adicionar-json.mjs <ficheiro.json> --gravar` acrescenta a lista escolhida e salta as repetidas.
@@ -150,6 +226,8 @@ O guia está em `docs/PROCESSO.md`. Em resumo:
 - `src/firebase.js`: configuração e utilizador fixo.
 - `src/lib/gamify.js`: conquistas, pontos, nível e frases de incentivo.
 - `src/nav.jsx`: endereços dos ecrãs e das vagas.
+- `src/sw.js`, `src/lib/versao.js`: abrir sem rede e aviso de versão nova.
+- `src/falhas.js`: registo dos erros do site.
 - `src/lib/sincronizar.js`: regras para juntar o que está no browser com o que vem do Firestore.
 - `src/lib/prioridades.js`: ordem das vagas (local primeiro, depois área).
 - `src/lib/model.js`: probabilidade de pelo menos uma oferta, recomendações e pesos do modelo.

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -10,8 +12,22 @@ const confirmarSenhas = {
   },
 }
 
+// Escreve dist/sw.js com a lista dos ficheiros desta versão. Sem alterações no site, o ficheiro sai igual e ninguém recebe aviso.
+const abrirSemRede = {
+  name: 'abrir-sem-rede',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_, ficheiros) {
+    const nomes = Object.keys(ficheiros).filter((f) => f !== 'index.html' && !f.endsWith('.map')).sort()
+    const lista = ['./index.html', ...nomes.map((f) => `./${f}`), './manifest.webmanifest', './icone-192.png']
+    const base = readFileSync(new URL('./src/sw.js', import.meta.url), 'utf8')
+    const versao = createHash('sha256').update(base + lista.join() + (ficheiros['index.html']?.source || '')).digest('hex').slice(0, 10)
+    this.emitFile({ type: 'asset', fileName: 'sw.js', source: base.replace('__VERSAO__', versao).replace('__FICHEIROS__', JSON.stringify(lista)) })
+  },
+}
+
 export default defineConfig({
-  plugins: [react(), confirmarSenhas],
+  plugins: [react(), confirmarSenhas, abrirSemRede],
   // Caminhos relativos: o mesmo build serve em raiz (Firebase, localhost) e em subpasta (GitHub Pages /job-search/).
   base: './',
   server: { port: 5173, open: true, watch: { ignored: ['**/copias/**', '**/dados-privados/**', '**/scripts/**'] } },

@@ -1152,6 +1152,12 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, .pesquisa:foc
 
 /* ---------- faixa de offline ---------- */
 .faixa-offline { position: sticky; top: 0; z-index: 25; display: flex; align-items: center; gap: 8px; margin: -8px 0 14px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--ambar) 16%, var(--cartao)); color: var(--tinta); font-size: 13px; font-weight: 550; box-shadow: var(--sombra); animation: sobe .4s var(--curva) backwards; }
+.faixa-versao { justify-content: space-between; background: color-mix(in srgb, var(--azul) 14%, var(--cartao)); }
+.ad-falhas details { width: 100%; min-width: 0; }
+.ad-falhas summary { cursor: pointer; min-height: 28px; }
+.ad-falhas summary b { overflow-wrap: anywhere; }
+.ad-falhas summary span { display: block; font-size: 12.5px; }
+.ad-falhas pre { margin-top: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tinta2); }
 .faixa-offline svg { flex: none; color: color-mix(in srgb, var(--ambar) 60%, var(--tinta)); }
 
 /* ---------- explicações e secções recolhíveis ---------- */
@@ -1285,8 +1291,8 @@ details.explica > p { padding: 0 16px 16px 42px; font-size: 13.5px; }
 .as-estado { flex: none; align-self: center; font-size: 12.5px; font-weight: 650; padding: 6px 12px; border-radius: 99px; background: color-mix(in srgb, var(--tinta) 7%, transparent); color: var(--tinta2); }
 .as-estado.ok { background: color-mix(in srgb, var(--verde) 14%, transparent); color: color-mix(in srgb, var(--verde) 50%, var(--tinta)); }
 .as-estado.mau { background: color-mix(in srgb, var(--vermelho) 13%, transparent); color: color-mix(in srgb, var(--vermelho) 55%, var(--tinta)); }
-.as-aviso { display: grid; gap: 8px; }
-.as-aviso .def-acoes { margin-top: 4px; }
+.as-aviso { line-height: 1.6; }
+.as-aviso .def-acoes { margin-top: 10px; }
 
 .as-equipa { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; counter-reset: none; }
 .as-equipa li { display: flex; gap: 12px; align-items: flex-start; background: var(--cartao); border-radius: 18px; padding: 14px; box-shadow: var(--sombra); }
@@ -1493,3 +1499,20 @@ details.explica > p { padding: 0 16px 16px 42px; font-size: 13.5px; }
 
 /* Folha: a barra de decisão encosta mesmo ao fundo, sem deixar ver texto por baixo */
 .folha .det-decisao { bottom: calc(-28px - env(safe-area-inset-bottom)); padding-bottom: calc(14px + env(safe-area-inset-bottom)); margin-bottom: calc(-28px - env(safe-area-inset-bottom)); }
+
+/* Lista de vagas no computador: quem encolhe é a etiqueta da área, nunca o nome da empresa. */
+@media (min-width: 900px) {
+  .tabela:not(.ad-tabela) > li { flex-wrap: nowrap; }
+  .tabela:not(.ad-tabela) .tab-lin { flex: 1 1 0; min-width: 300px; }
+  .tabela:not(.ad-tabela) .tab-dec { flex: 0 1 auto; max-width: 58%; }
+  .tabela:not(.ad-tabela) .tab-tags { flex: 0 1 auto; flex-wrap: nowrap; }
+  .tabela:not(.ad-tabela) .tab-tags .tag:not(.cat) { flex: none; }
+}
+@media (min-width: 900px) and (max-width: 1180px) { .tabela:not(.ad-tabela) .tab-lin { min-width: 210px; } .tabela:not(.ad-tabela) .tab-dec { max-width: 66%; } }
+
+/* O botão do cabeçalho não parte o texto em duas linhas. */
+.topo-vista > .btn { flex: none; white-space: nowrap; }
+
+/* Comandos dentro de uma frase ficam na frase. */
+.as-aviso code { padding: 1px 5px; overflow-wrap: anywhere; }
+@media (max-width: 899px) { .topo-vista:has(.as-estado) { flex-wrap: wrap; row-gap: 10px; } .topo-vista:has(.as-estado) > div { flex: 1 1 100%; } }

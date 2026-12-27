@@ -20,6 +20,7 @@ const Conta = lazy(() => import('./views/Conta'))
 const Assistente = lazy(() => import('./admin/Assistente'))
 import { NavCtx, useRota } from './nav'
 import { ligacaoDe } from './lib/ligacao'
+import { aoHaverVersaoNova } from './lib/versao'
 import { useStore } from './store'
 import { ADMIN, EM_TESTE } from './firebase'
 import { useTema } from './tema'
@@ -56,6 +57,8 @@ export default function App() {
   const { aba, id: focoId, irPara: mudar } = useRota(CHAVES, INICIAL, CHAVE)
   const foco = useMemo(() => (focoId ? { aba, id: focoId } : null), [aba, focoId])
   const [maisAberto, setMaisAberto] = useState(false)
+  const [versaoNova, setVersaoNova] = useState(false)
+  useEffect(() => aoHaverVersaoNova(() => setVersaoNova(true)), [])
   const antes = useRef(aba)
   const dir = useRef(0)
   if (antes.current !== aba) { dir.current = Math.sign(ABAS.findIndex(([k]) => k === aba) - ABAS.findIndex(([k]) => k === antes.current)); antes.current = aba }
@@ -93,7 +96,7 @@ export default function App() {
             <span>Mais</span>
           </button>
         )}
-        <div className={`ligacao ${estado}`} title={ligacaoDe(estado).longo}>
+        <div className={`ligacao ${ligacaoDe(estado).classe}`} title={ligacaoDe(estado).longo}>
           <Icon nome="cloud" tam={16} /><span>{ligacaoDe(estado).curto}</span>
         </div>
       </nav>
@@ -105,7 +108,8 @@ export default function App() {
         )}
       </button>
       <main className="conteudo">
-        {(estado === 'offline' || estado === 'por enviar') && <div className="faixa-offline" role="status"><Icon nome="cloud" tam={14} /> {ligacaoDe(estado).longo}</div>}
+        {['offline', 'por enviar', 'sem entrada'].includes(estado) && <div className="faixa-offline" role="status"><Icon nome="cloud" tam={14} /> {ligacaoDe(estado).longo}</div>}
+        {versaoNova && <div className="faixa-offline faixa-versao" role="status"><span>Há uma versão nova do site.</span><button className="btn pequeno" onClick={() => window.location.reload()}>Atualizar</button></div>}
         <motion.div key={aba} initial={{ opacity: 0, x: dir.current * 28, y: dir.current ? 0 : 8 }} animate={{ opacity: 1, x: 0, y: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 38, opacity: { duration: 0.18 } }}>
           <LimiteErro><Suspense fallback={<Esqueleto />}><Vista irPara={irPara} foco={foco} /></Suspense></LimiteErro>
         </motion.div>

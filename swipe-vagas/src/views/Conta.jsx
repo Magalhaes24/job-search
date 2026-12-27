@@ -41,7 +41,7 @@ export default function Conta() {
           <h2>{eu?.nome}</h2>
           <p className="sub">{eu?.papel}</p>
           {email && <p className="sub conta-email">{email}</p>}
-          <p className={`conta-estado ${estado}`}>{ligacaoDe(estado).longo}</p>
+          <p className={`conta-estado ${ligacaoDe(estado).classe}`}>{ligacaoDe(estado).longo}</p>
         </div>
       </motion.div>
       {EM_TESTE && <p className="aviso">Estás num perfil de teste: nada do que fizeres aqui chega aos dados da Chancha.</p>}

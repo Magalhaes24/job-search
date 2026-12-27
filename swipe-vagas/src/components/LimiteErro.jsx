@@ -1,4 +1,5 @@
 import { Component } from 'react'
+import { registarFalha } from '../falhas'
 
 const CHAVE = 'swipe-vagas:recarregou'
 
@@ -19,7 +20,8 @@ export default class LimiteErro extends Component {
   state = { erro: null }
   static getDerivedStateFromError(erro) { return { erro } }
   componentDidCatch(erro) {
-    if (ficheiroEmFalta(erro) && navigator.onLine !== false) recarregarSeVersaoAntiga()
+    if (!ficheiroEmFalta(erro)) registarFalha(erro)
+    else if (navigator.onLine !== false) recarregarSeVersaoAntiga()
   }
   render() {
     const { erro } = this.state

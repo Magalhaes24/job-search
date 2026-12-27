@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { collection, deleteDoc, doc, getDocs, onSnapshot, setDoc, writeBatch } from 'firebase/firestore'
-import { ADMIN, db, entrar, USER_ID } from './firebase'
+import { collection, deleteDoc, disableNetwork, doc, enableNetwork, getDocs, onSnapshot, setDoc, waitForPendingWrites, writeBatch } from 'firebase/firestore'
+import { ADMIN, db, EM_TESTE, entrar, USER_ID } from './firebase'
 import vagasBase from './data/vagas.json'
 import { calcStats, CONQUISTAS, mensagem } from './lib/gamify'
-import { chaveEvento, eEco, estadoValido, decisaoAnterior, juntar, juntarEventos, porEnviar } from './lib/sincronizar'
+import { alterar, chaveEvento, decisaoAnterior, eEco, estadoValido, eventosPorEnviar, fundir, horaSeguinte, juntar, juntarEventos, porEnviar, substituir } from './lib/sincronizar'
 import { hojeISO, somarDias } from './lib/format'
 import { aplicarEtapa, ETAPA, foiEnviada } from './lib/pipeline'
 import { completarVaga } from './lib/vaga'
@@ -39,6 +39,11 @@ export const useStore = () => useContext(Ctx)
 
 const userCol = (nome) => collection(db, 'users', USER_ID, nome)
 const userDoc = (nome, id) => doc(db, 'users', USER_ID, nome, String(id))
+/**
+ * Refaz a ligação ao Firestore. Quando o telemóvel troca de rede ou passa num túnel, a ligação antiga fica aberta mas morta,
+ * e o Firestore pode esperar minutos por ela: a escrita ficava presa até se recarregar a página.
+ */
+const refazerLigacao = () => disableNetwork(db).catch(() => {}).then(() => enableNetwork(db)).catch(() => {})
 
 export function StoreProvider({ children }) {
   const [s, setS] = useState(carregarLocal)
@@ -47,6 +52,7 @@ export function StoreProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const [estado, setEstado] = useState('a ligar') // a ligar | sincronizado | offline
   const [porConfirmar, setPorConfirmar] = useState(false) // há gravações que o servidor demora a confirmar
+  const [recusado, setRecusado] = useState(false) // o servidor recusou uma gravação que ainda não voltou a seguir
   const [auth, setAuth] = useState('a ligar')
   const authRef = useRef('a ligar')
   const vagasLidas = useRef(false)
@@ -54,7 +60,24 @@ export function StoreProvider({ children }) {
   const [vagasDoServidor, setVagasDoServidor] = useState(false)
   const sequencia = useRef({ tipo: null, n: 0 })
   const pilha = useRef(lerPilha())
-  const apagados = useRef({}) // «coleção/id»: hora em que se apagou neste separador
+  const apagados = useRef({}) // «coleção/id»: hora em que se apagou neste separador, até o servidor o confirmar
+  const rever = useRef({}) // por coleção, volta a aplicar o último aviso do Firestore
+  /**
+   * O servidor respondeu ao pedido de apagar: a marca deixa de valer. Se o registo voltar a aparecer, é porque alguém lhe
+   * mexeu noutro dispositivo ao mesmo tempo, e tem de se ver aqui também.
+   */
+  const apagouSe = useCallback((colecao, ids, hora) => {
+    for (const id of ids) if (apagados.current[`${colecao}/${id}`] === hora) delete apagados.current[`${colecao}/${id}`]
+    rever.current[colecao]?.()
+  }, [])
+  // Pedidos de apagar que o servidor ainda não confirmou. Um registo a apagar já não aparece nos avisos do Firestore: sem
+  // esta lista, um pedido preso não se notava e o site dizia «Sincronizado».
+  const aApagar = useRef(new Set())
+  const verApagar = useRef(() => {})
+  const recusas = useRef(0)
+  const reenviarTudo = useRef(false)
+  const religar = useRef(() => {})
+  const espera = useRef(0) // tentativas seguidas sem resposta do servidor
 
   const commit = useCallback((fn) => {
     const next = fn(sRef.current)
@@ -93,25 +116,52 @@ export function StoreProvider({ children }) {
   }, [])
 
   // ---- escrita no Firestore (nunca bloqueia a interface; sem rede, fica em fila) ----
-  const recusou = useCallback((e) => {
-    if (e?.code === 'permission-denied') toast('O servidor recusou guardar. Recarrega a página; se continuar, fala com o Francisco.')
-    else setEstado('offline')
-  }, [toast])
-  // O que já seguiu nesta visita. Não se limpa quando o servidor recusa, senão a recusa e o reenvio repetiam-se sem fim.
+  // O que já seguiu nesta visita e o servidor ainda não confirmou.
   const enviados = useRef({})
-  const marcar = (colecao, id, dados) => { if (dados.ts) enviados.current[`${colecao}/${id}`] = dados.ts }
+  const esquecer = (colecao, id) => { delete enviados.current[`${colecao}/${id}`] }
+  /**
+   * Uma gravação recusada: volta a entrar na conta e a enviar, no máximo três vezes. As marcas de envio só se limpam ao
+   * voltar a ligar: limpas aqui, cada recusa provocava logo outro envio, sem fim.
+   */
+  const recusou = useCallback((e) => {
+    if (e?.code !== 'permission-denied') { setEstado('offline'); religar.current(); return }
+    setRecusado(true)
+    if (recusas.current >= 3) toast('O servidor recusou guardar. O que fizeste está neste dispositivo. Recarrega a página; se continuar, fala com o Francisco.')
+    else if (religar.current()) { recusas.current += 1; reenviarTudo.current = true }
+  }, [toast])
+  const marcar = (colecao, id, dados) => { delete aceites.current[colecao]?.[id]; if (dados.ts) enviados.current[`${colecao}/${id}`] = dados.ts }
+  // O servidor aceitou: conta logo como confirmado. Se alguém apagar o registo nesse instante, sai daqui também; sem isto
+  // ficava só neste dispositivo, dado como enviado.
+  const aceites = useRef({})
+  const aceite = (colecao, id, dados) => {
+    if (enviados.current[`${colecao}/${id}`] !== dados.ts) return // entretanto seguiu uma versão mais nova
+    esquecer(colecao, id)
+    aceites.current[colecao] = { ...aceites.current[colecao], [id]: 1 }
+  }
   const escrever = useCallback((colecao, id, dados) => {
     marcar(colecao, id, dados)
-    setDoc(userDoc(colecao, id), dados, { merge: true }).catch(recusou)
+    setDoc(userDoc(colecao, id), dados, { merge: true }).then(() => aceite(colecao, id, dados)).catch(recusou)
   }, [recusou])
-  /** Vários registos de uma vez: uma gravação por cada 400, em vez de uma por registo. */
-  const escreverLista = useCallback((colecao, lista) => {
+  /** Vários registos completos de uma vez: uma gravação por cada 400, em vez de uma por registo. */
+  const escreverLista = useCallback((colecao, lista, idDe = (d) => d.id) => {
     for (let i = 0; i < lista.length; i += 400) {
       const lote = writeBatch(db)
-      lista.slice(i, i + 400).forEach((d) => { marcar(colecao, d.id, d); lote.set(userDoc(colecao, d.id), d, { merge: true }) })
-      lote.commit().catch(recusou)
+      const parte = lista.slice(i, i + 400)
+      parte.forEach((d) => { marcar(colecao, idDe(d), d); lote.set(userDoc(colecao, idDe(d)), d) })
+      lote.commit().then(() => parte.forEach((d) => aceite(colecao, idDe(d), d))).catch(recusou)
     }
   }, [recusou])
+
+  const apagarNoServidor = useCallback((colecao, ids, hora, pedido) => {
+    const chaves = ids.map((id) => `${colecao}/${id}`)
+    chaves.forEach((k) => aApagar.current.add(k))
+    verApagar.current()
+    return pedido.catch(recusou).then(() => {
+      chaves.forEach((k) => aApagar.current.delete(k))
+      verApagar.current()
+      apagouSe(colecao, ids, hora)
+    })
+  }, [apagouSe, recusou])
 
   const registarEvento = useCallback(
     (tipo, id) => {
@@ -125,10 +175,12 @@ export function StoreProvider({ children }) {
   const retirarEvento = useCallback((ev) => {
     if (!ev) return
     const chave = chaveEvento(ev)
-    apagados.current[`eventos/${chave}`] = Date.now()
+    const hora = Date.now()
+    apagados.current[`eventos/${chave}`] = hora
+    esquecer('eventos', chave)
     commit((st) => ({ ...st, eventos: st.eventos.filter((e) => chaveEvento(e) !== chave) }))
-    deleteDoc(userDoc('eventos', chave)).catch(recusou)
-  }, [commit, recusou])
+    apagarNoServidor('eventos', [chave], hora, deleteDoc(userDoc('eventos', chave)))
+  }, [apagarNoServidor, commit])
 
   // ---- conquistas: desbloqueia e avisa uma só vez ----
   const verificarConquistas = useCallback(
@@ -150,7 +202,7 @@ export function StoreProvider({ children }) {
   // ---- ações ----
   /** Repõe a decisão que havia antes (ou «sem decisão»). */
   const reporDecisao = useCallback((id, antes) => {
-    const dados = decisaoAnterior(id, antes, Date.now())
+    const dados = decisaoAnterior(id, antes, horaSeguinte(sRef.current.decisoes[id]))
     commit((st) => ({ ...st, decisoes: { ...st.decisoes, [id]: dados } }))
     escrever('decisoes', id, dados)
     registarEvento('desfez', id)
@@ -168,7 +220,7 @@ export function StoreProvider({ children }) {
       const estrela = escolha === 'like' && (star ?? (antes?.estado === 'like' && !!antes.star))
       // Repetir a mesma decisão (dois cliques seguidos) não conta outra vez.
       if ((antes?.estado ?? 'none') === escolha && !!antes?.star === estrela) return
-      const dados = { id, estado: escolha, star: estrela, ts: Date.now() }
+      const dados = { id, estado: escolha, star: estrela, ts: horaSeguinte(antes) }
       const tinha = antes?.estado === 'like' || antes?.estado === 'pass'
       const soEstrela = tinha && antes.estado === escolha
       const mudou = tinha && !soEstrela && escolha !== 'none'
@@ -218,38 +270,43 @@ export function StoreProvider({ children }) {
 
   /** Repõe uma candidatura tal como estava (ou retira-a, se ainda não existia). Substitui o registo inteiro. */
   const reporCandidatura = useCallback((id, antes) => {
+    const ts = horaSeguinte(sRef.current.candidaturas[id])
     if (!antes) {
-      apagados.current[`candidaturas/${id}`] = Date.now()
+      apagados.current[`candidaturas/${id}`] = ts
+      esquecer('candidaturas', id)
       commit((st) => {
         const { [id]: _x, ...resto } = st.candidaturas
         return { ...st, candidaturas: resto }
       })
-      deleteDoc(userDoc('candidaturas', id)).catch(recusou)
+      apagarNoServidor('candidaturas', [id], ts, deleteDoc(userDoc('candidaturas', id)))
       return
     }
-    const dados = { ...antes, ts: Date.now() }
+    const dados = substituir(antes, ts)
     commit((st) => ({ ...st, candidaturas: { ...st.candidaturas, [id]: dados } }))
     marcar('candidaturas', id, dados)
-    setDoc(userDoc('candidaturas', id), dados).catch(recusou)
-  }, [commit, recusou])
+    setDoc(userDoc('candidaturas', id), dados).then(() => aceite('candidaturas', id, dados)).catch(recusou)
+  }, [apagarNoServidor, commit, recusou])
 
   const atualizarCandidatura = useCallback(
     (id, patch) => {
       const existia = sRef.current.candidaturas[id]
       const antes = existia || { id, estado: 'por-enviar' }
-      let dados = { ...antes, ...patch, id, ts: Date.now() }
+      let mudancas = { ...(existia ? {} : antes), ...patch, id }
       let tipo = null
       if (patch.estado && patch.estado !== antes.estado) {
         const ep = aplicarEtapa(antes, patch.estado, POR)
         if (patch.dataEnvio) delete ep.dataEnvio
-        dados = { ...dados, ...ep }
-        if (foiEnviada(dados) && !dados.dataEnvio) dados.dataEnvio = hojeISO()
-        if (foiEnviada(dados) && !dados.seguimento) dados.seguimento = somarDias(dados.dataEnvio, 8)
+        mudancas = { ...mudancas, ...ep }
+        const depois = { ...antes, ...mudancas }
+        if (foiEnviada(depois) && !depois.dataEnvio) mudancas.dataEnvio = hojeISO()
+        if (foiEnviada(depois) && !depois.seguimento) mudancas.seguimento = somarDias(mudancas.dataEnvio || depois.dataEnvio, 8)
         tipo = patch.estado === 'enviada' && foiEnviada(antes) ? 'fase' : TIPO_EVENTO[patch.estado] || 'fase'
       }
       if (patch.seguimentoEnviado && !antes.seguimentoEnviado) tipo = 'seguimento'
+      // Só segue o que mudou: assim uma nota escrita sem rede não repõe a fase que entretanto mudou noutro dispositivo.
+      const { dados, patch: envio } = alterar(existia, mudancas, horaSeguinte(existia))
       commit((st) => ({ ...st, candidaturas: { ...st.candidaturas, [id]: dados } }))
-      escrever('candidaturas', id, dados)
+      escrever('candidaturas', id, envio)
       if (tipo) {
         const ev = registarEvento(tipo, id)
         if (ADMIN) return ev
@@ -278,10 +335,10 @@ export function StoreProvider({ children }) {
   // ---- textos de candidatura (cartas, emails, ficha de entrevista) ----
   const guardarTextos = useCallback(
     (id, ficheiros) => {
-      const antes = sRef.current.textos[id]?.ficheiros || {}
-      const dados = { id: Number(id), ficheiros: { ...antes, ...ficheiros }, ts: Date.now() }
+      const antes = sRef.current.textos[id]
+      const dados = { id: Number(id), ficheiros: { ...antes?.ficheiros, ...ficheiros }, ts: horaSeguinte(antes) }
       commit((st) => ({ ...st, textos: { ...st.textos, [id]: dados } }))
-      escrever('textos', id, dados)
+      escrever('textos', id, { ...dados, ficheiros }) // junta aos que lá estão, sem repor os outros
     },
     [commit, escrever],
   )
@@ -341,26 +398,72 @@ export function StoreProvider({ children }) {
     const cancelar = []
     let semeado = false
     let relogio = null
+    let relogioReligar = null
 
     // «Sem ligação» só aparece quando não há mesmo rede ou quando o servidor não responde em 8 segundos.
+    // Se nem assim responder, a ligação pode estar morta: refaz-se, cada vez mais espaçado, até um minuto.
+    let voltas = 0
+    const pararRelogio = () => { clearTimeout(relogio); relogio = null; voltas = 0 }
     const esperarServidor = () => {
-      clearTimeout(relogio)
-      relogio = setTimeout(() => !cancel && setEstado((e) => (e === 'sincronizado' ? e : 'offline')), 8000)
+      if (relogio) return // já está a contar; recomeçar a cada aviso fazia com que nunca chegasse ao fim
+      relogio = setTimeout(() => {
+        relogio = null
+        if (cancel) return
+        setEstado((e) => (e === 'a ligar' ? 'offline' : e))
+        if (voltas && navigator.onLine !== false) refazerLigacao()
+        voltas += 1
+        esperarServidor()
+      }, Math.min(60000, 8000 * 2 ** voltas))
     }
-    const doServidor = () => { clearTimeout(relogio); setEstado('sincronizado') }
-    const semRede = () => { clearTimeout(relogio); setEstado('offline') }
-    // Com rede mas sem confirmação (por exemplo, quota do Firestore esgotada), ao fim de 10 segundos o site di-lo.
+    const doServidor = () => { pararRelogio(); espera.current = 0; setEstado('sincronizado') }
+    // Volta a entrar e a ouvir: já a seguir, e depois cada vez mais espaçado, até um minuto.
+    const ligarOutraVez = (jaAgora = false) => {
+      if (cancel || (relogioReligar && !jaAgora)) return false
+      clearTimeout(relogioReligar)
+      relogioReligar = setTimeout(() => !cancel && setTentativa((n) => n + 1), jaAgora ? 0 : Math.min(60000, 2000 * 2 ** espera.current))
+      espera.current += 1
+      return true
+    }
+    religar.current = ligarOutraVez
+    if (reenviarTudo.current) { reenviarTudo.current = false; enviados.current = {} }
+    setPorConfirmar(false)
+    const semRede = () => { pararRelogio(); setEstado('offline') }
+    // Com rede mas sem nenhuma confirmação em 8 segundos (ligação morta, quota do Firestore esgotada), o site di-lo e refaz a
+    // ligação. Se continuar igual, volta a tentar cada vez mais espaçado, até um minuto.
     const pendentes = {}
     let relogioEnvio = null
-    const verEnvio = (nome, falta) => {
-      pendentes[nome] = falta
-      if (!Object.values(pendentes).some(Boolean)) { clearTimeout(relogioEnvio); relogioEnvio = null; setPorConfirmar(false) }
-      else if (!relogioEnvio) relogioEnvio = setTimeout(() => !cancel && setPorConfirmar(true), 10000)
+    let demora = 8000
+    const vigiarEnvio = () => {
+      relogioEnvio = setTimeout(() => {
+        if (cancel) return
+        setPorConfirmar(true)
+        if (navigator.onLine !== false) refazerLigacao()
+        demora = Math.min(60000, demora * 2)
+        vigiarEnvio()
+      }, demora)
+    }
+    const verEnvio = (nome, ids) => {
+      const avancou = [...(pendentes[nome] || [])].some((id) => !ids.has(id))
+      pendentes[nome] = ids
+      const falta = Object.values(pendentes).some((x) => x.size)
+      if (avancou || !falta) { clearTimeout(relogioEnvio); relogioEnvio = null; demora = 8000 }
+      if (!falta) setPorConfirmar(false)
+      else if (!relogioEnvio) vigiarEnvio()
     }
     const voltouRede = () => {
       setEstado((e) => (e === 'sincronizado' ? e : 'a ligar'))
+      pararRelogio()
       esperarServidor()
-      if (!cancel && authRef.current !== 'ok') setTentativa((n) => n + 1)
+      if (relogioReligar || authRef.current !== 'ok') ligarOutraVez(true)
+    }
+    // De volta ao site depois de o telemóvel o ter suspendido: se a ligação caiu, não espera pela próxima tentativa.
+    // Se esteve escondido um bocado, a ligação pode ter morrido sem ninguém dar por isso: refaz-se.
+    let escondidoDesde = 0
+    const aoVer = () => {
+      if (document.visibilityState !== 'visible') { escondidoDesde = Date.now(); return }
+      if (relogioReligar || authRef.current !== 'ok') ligarOutraVez(true)
+      else if (escondidoDesde && Date.now() - escondidoDesde > 10000) refazerLigacao()
+      escondidoDesde = 0
     }
 
     /**
@@ -368,54 +471,73 @@ export function StoreProvider({ children }) {
      * ao do servidor, o Firestore só avisa por aí que a ligação se fez. Sem isto, o site dizia «Offline» com rede.
      */
     const ouvir = (nome, aplicar) => {
+      const receber = (snap) => {
+        if (cancel) return
+        const cache = snap.metadata.fromCache
+        verEnvio(nome, new Set(snap.docs.filter((d) => d.metadata.hasPendingWrites).map((d) => d.id)))
+        if (nome === 'decisoes') {
+          if (!cache) doServidor()
+          else if (navigator.onLine === false) semRede()
+          else { setEstado((e) => (e === 'sincronizado' ? 'a ligar' : e)); esperarServidor() }
+        }
+        const remoto = {}
+        const certos = {}
+        snap.forEach((d) => {
+          if (eEco(apagados.current, `${nome}/${d.id}`, d.data())) return
+          remoto[d.id] = d.data()
+          if (!cache && !d.metadata.hasPendingWrites) certos[d.id] = 1
+        })
+        aplicar(remoto, cache, certos)
+      }
       const un = onSnapshot(
         userCol(nome),
         { includeMetadataChanges: true },
-        (snap) => {
-          if (cancel) return
-          const cache = snap.metadata.fromCache
-          verEnvio(nome, snap.metadata.hasPendingWrites)
-          if (nome === 'decisoes') {
-            if (!cache) doServidor()
-            else if (navigator.onLine === false) semRede()
-            else { setEstado((e) => (e === 'sincronizado' ? 'a ligar' : e)); esperarServidor() }
-          }
-          const remoto = {}
-          const certos = {}
-          snap.forEach((d) => {
-            if (eEco(apagados.current, `${nome}/${d.id}`, d.data())) return
-            remoto[d.id] = d.data()
-            if (!cache && !d.metadata.hasPendingWrites) certos[d.id] = 1
-          })
-          aplicar(remoto, cache, certos)
-        },
-        (e) => { if (e?.code === 'permission-denied' && authRef.current === 'ok') recusou(e); else setEstado('offline') },
+        (snap) => { rever.current[nome] = () => receber(snap); receber(snap) },
+        // Depois de um erro, o Firestore deixa de avisar para sempre: sem voltar a ligar, o ecrã ficava parado no tempo.
+        () => { if (cancel) return; semRede(); ligarOutraVez() },
       )
       cancelar.push(un)
     }
 
     // Coleções com um registo por vaga: junta, tira o que foi apagado noutro sítio e envia o que falta.
-    const ouvirRegistos = (nome, { reenviar, juntarCom = juntar }) => ouvir(nome, (remoto, cache, certos) => {
+    const ouvirRegistos = (nome, { juntarCom = juntar, ...opcoes } = {}) => ouvir(nome, (remoto, cache, certos) => {
       commit((st) => {
         const confirmadas = st.confirmadas?.[nome] || {}
-        const juntos = juntarCom(st[nome], remoto, { confirmadas, doServidor: !cache })
+        const juntos = juntarCom(st[nome], remoto, { ...opcoes, confirmadas: { ...confirmadas, ...aceites.current[nome] }, doServidor: !cache, repor: !EM_TESTE })
         const mesmos = cache || (Object.keys(certos).length === Object.keys(confirmadas).length && Object.keys(certos).every((id) => confirmadas[id]))
         if (juntos === st[nome] && mesmos) return st
         return { ...st, [nome]: juntos, confirmadas: mesmos ? st.confirmadas : { ...st.confirmadas, [nome]: certos } }
       })
-      if (!cache && reenviar) escreverLista(nome, porEnviar(sRef.current[nome], remoto, { nome, enviados: enviados.current }))
+      if (cache) return
+      // Confirmado: se mais tarde o servidor voltar a uma versão antiga (um dispositivo que esteve sem rede), segue outra vez.
+      for (const id of Object.keys(certos)) if (enviados.current[`${nome}/${id}`] <= (remoto[id].ts ?? 0)) esquecer(nome, id)
+      if (nome === 'eventos') escreverLista(nome, eventosPorEnviar(sRef.current.eventos, remoto, { enviados: enviados.current }), chaveEvento)
+      else escreverLista(nome, porEnviar(sRef.current[nome], remoto, { nome, enviados: enviados.current }))
+      // Tudo confirmado: a recusa, se a houve, está resolvida.
+      if (!Object.keys(enviados.current).length) { recusas.current = 0; setRecusado(false) }
     })
 
     entrar().then((r) => {
       if (cancel) return
       authRef.current = r
       setAuth(r)
-      if (r !== 'ok') { semRede(); return }
-      ouvirRegistos('decisoes', { reenviar: true })
-      ouvirRegistos('candidaturas', { reenviar: true })
-      ouvirRegistos('textos', { reenviar: false })
-      ouvir('conquistas', (remoto) => commit((st) => (Object.keys(remoto).every((k) => st.conquistas[k]) ? st : { ...st, conquistas: { ...remoto, ...st.conquistas } })))
-      ouvirRegistos('eventos', { reenviar: false, juntarCom: juntarEventos })
+      if (r !== 'ok') {
+        semRede()
+        if (r === 'sem-auth') setEstado('sem entrada')
+        // Conta recusada: insistir minuto a minuto só a bloqueava. Fica à espera que se volte ao site ou que a rede mude.
+        if (r === 'sem-rede' || espera.current < 5) ligarOutraVez()
+        return
+      }
+      // O que ficou por enviar de uma visita anterior, incluindo pedidos de apagar.
+      verEnvio('visita anterior', new Set(['fila']))
+      waitForPendingWrites(db).catch(() => {}).then(() => !cancel && verEnvio('visita anterior', new Set()))
+      verApagar.current = () => !cancel && verEnvio('por apagar', new Set(aApagar.current))
+      verApagar.current()
+      ouvirRegistos('decisoes')
+      ouvirRegistos('candidaturas', { fundir })
+      ouvirRegistos('textos')
+      ouvirRegistos('conquistas')
+      ouvirRegistos('eventos', { juntarCom: juntarEventos })
       // vagas guardadas no Firestore (semeia na primeira vez)
       const unV = onSnapshot(
         collection(db, 'vagas'),
@@ -429,12 +551,12 @@ export function StoreProvider({ children }) {
             snap.forEach((d) => (remoto[d.id] = d.data()))
             setVagasRemotas(remoto)
           }
-          if (!snap.metadata.fromCache && snap.empty && !semeado && ADMIN) {
+          if (!snap.metadata.fromCache && snap.empty && !semeado && ADMIN && !EM_TESTE) {
             semeado = true
             semearVagas()
           }
         },
-        () => {},
+        () => { if (!cancel) ligarOutraVez() },
       )
       cancelar.push(unV)
     })
@@ -442,10 +564,13 @@ export function StoreProvider({ children }) {
     esperarServidor()
     window.addEventListener('online', voltouRede)
     window.addEventListener('offline', semRede)
+    document.addEventListener('visibilitychange', aoVer)
     return () => {
       cancel = true
       clearTimeout(relogio)
       clearTimeout(relogioEnvio)
+      clearTimeout(relogioReligar)
+      document.removeEventListener('visibilitychange', aoVer)
       window.removeEventListener('online', voltouRede)
       window.removeEventListener('offline', semRede)
       cancelar.forEach((f) => f())
@@ -468,27 +593,35 @@ export function StoreProvider({ children }) {
     }
   }, [toast])
 
-  // Só usado no perfil de teste: apaga tudo o que está guardado para este utilizador.
+  // Só usado no perfil de teste: apaga o que existe até este momento, aqui e no servidor. O que se fizer a seguir fica.
   const limparTudo = useCallback(async () => {
-    try {
-      for (const nome of ['decisoes', 'candidaturas', 'eventos', 'conquistas', 'textos']) {
-        const snap = await getDocs(userCol(nome))
-        for (let i = 0; i < snap.docs.length; i += 400) {
-          const lote = writeBatch(db)
-          snap.docs.slice(i, i + 400).forEach((d) => lote.delete(d.ref))
-          await lote.commit()
-        }
-      }
-    } catch {
-      /* sem ligação: apaga só o local */
-    }
+    const hora = Date.now()
+    const nomes = ['decisoes', 'candidaturas', 'eventos', 'conquistas', 'textos']
+    const apagar = (nome, id) => { apagados.current[`${nome}/${id}`] = hora }
+    const antes = sRef.current
+    for (const nome of nomes) (nome === 'eventos' ? antes.eventos.map(chaveEvento) : Object.keys(antes[nome])).forEach((id) => apagar(nome, id))
+    enviados.current = {}
+    aceites.current = {}
     pilha.current = []
     guardarPilha([])
-    sRef.current = VAZIO
-    setS(VAZIO)
-    guardarLocal(VAZIO)
+    commit(() => VAZIO)
     toast('Dados de teste apagados.')
-  }, [toast])
+    await Promise.all(nomes.map(async (nome) => {
+      const snap = await getDocs(userCol(nome)).catch(() => null)
+      // Entre a leitura e este ponto pode ter havido uma decisão nova sobre a mesma vaga: essa fica.
+      const velhos = (snap?.docs || []).filter((d) => (d.data().ts ?? 0) <= hora && !(sRef.current[nome][d.id]?.ts > hora))
+      velhos.forEach((d) => apagar(nome, d.id))
+      const lotes = []
+      for (let i = 0; i < velhos.length; i += 400) {
+        const lote = writeBatch(db)
+        const parte = velhos.slice(i, i + 400)
+        parte.forEach((d) => lote.delete(d.ref))
+        lotes.push(apagarNoServidor(nome, parte.map((d) => d.id), hora, lote.commit())) // sem rede fica em fila até ela voltar
+      }
+      await Promise.all(lotes)
+      apagouSe(nome, Object.keys(apagados.current).filter((k) => k.startsWith(`${nome}/`)).map((k) => k.slice(nome.length + 1)), hora)
+    }))
+  }, [apagarNoServidor, apagouSe, commit, toast])
 
   // Volta a pôr todas as vagas por decidir. O aviso deixa repor tudo como estava.
   const reiniciar = useCallback(() => {
@@ -498,19 +631,18 @@ export function StoreProvider({ children }) {
       commit((st) => ({ ...st, decisoes: { ...st.decisoes, ...Object.fromEntries(lista.map((d) => [d.id, d])) } }))
       escreverLista('decisoes', lista)
     }
-    const ts = Date.now()
-    gravar(antes.map((d) => ({ id: Number(d.id), estado: 'none', star: false, ts })))
+    gravar(antes.map((d) => ({ id: Number(d.id), estado: 'none', star: false, ts: horaSeguinte(d) })))
     pilha.current = []
     guardarPilha([])
     toast('Baralho reposto. As candidaturas mantêm-se.', 'normal', {
       nome: 'Desfazer',
-      fazer: () => { const agora = Date.now(); gravar(antes.map((d) => ({ ...d, ts: agora }))); toast('Decisões repostas.') },
+      fazer: () => { gravar(antes.map((d) => ({ ...d, ts: horaSeguinte(sRef.current.decisoes[d.id]) }))); toast('Decisões repostas.') },
     })
   }, [commit, escreverLista, toast])
 
   const valor = {
     s, vagas, vagasTodas, vagasPorId, stats, toasts, auth,
-    estado: estado === 'sincronizado' && porConfirmar ? 'por enviar' : estado,
+    estado: estado === 'sincronizado' && (porConfirmar || recusado) ? 'por enviar' : estado,
     vagasProntas: vagasDoServidor,
     decidir, reporDecisao, atualizarCandidatura, reporCandidatura, retirarEvento, apagarCandidatura, guardarTextos, guardarVaga, guardarVagas, removerVaga, proximoIdVaga, desfazerUltima, semearVagas, reiniciar, limparTudo, toast,
     dispensarToast: (id) => setToasts((t) => t.filter((x) => x.id !== id)),

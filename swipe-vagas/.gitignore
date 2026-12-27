@@ -7,6 +7,8 @@ dados-privados
 
 # Segredos e cache
 .env.local
+firestore-debug.log
+firebase-debug.log
 .env.*.local
 .vite
 tmp

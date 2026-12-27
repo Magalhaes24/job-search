@@ -42,7 +42,7 @@ export default function Historico({ irPara }) {
       </header>
       <div className="barra-ferr">
         <Segmentos rotulo="Que decisões mostrar" valor={filtro} onChange={mudar(setFiltro)} opcoes={[['todas', 'Todas', conta('todas')], ['like', 'Gostei', conta('like')], ['pass', 'Passei', conta('pass')], ['prio', 'Prioridade', conta('prio')]]} />
-        <Pesquisa valor={texto} onChange={mudar(setTexto)} rotulo="Pesquisar empresa, função ou cidade" />
+        <Pesquisa valor={texto} onChange={mudar(setTexto)} rotulo="Empresa, função ou cidade" />
       </div>
 
       {!itens.length && (

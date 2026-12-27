@@ -1,7 +1,10 @@
 import { initializeApp } from 'firebase/app'
 import { getAnalytics, isSupported } from 'firebase/analytics'
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth'
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
+import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth'
+import { connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
+
+// `npm run dev:emulador`: a app inteira contra um Firebase local, com um projeto «demo-» que não chega ao verdadeiro.
+const EMULADOR = import.meta.env.VITE_EMULADOR
 
 const firebaseConfig = {
   apiKey: 'AIzaSyClboYRMWQZQg71SdH0962ht94jxqX328o',
@@ -12,23 +15,46 @@ const firebaseConfig = {
   appId: '1:198084748549:web:7f18ef475fc2e042a7436c',
   measurementId: 'G-V5QGLDY3K7',
 }
+if (EMULADOR) firebaseConfig.projectId = EMULADOR
 
-export const app = initializeApp(firebaseConfig)
+// Em desenvolvimento (npm run dev) o padrão é o utilizador de teste; na versão
+// publicada é a Chancha. O endereço aceita ?perfil=teste ou ?perfil=chancha.
+const pedido = new URLSearchParams(window.location.search).get('perfil')
+export const PERFIL =
+  pedido === 'teste' || pedido === 'chancha' ? pedido : import.meta.env.DEV ? 'teste' : 'chancha'
+export const EM_TESTE = PERFIL === 'teste'
+
+// Painel de admin (para quem faz as candidaturas por ela): endereço com ?modo=admin.
+// Trabalha sobre os mesmos dados do perfil escolhido. Na versão da Chancha entra com uma
+// conta própria, cuja palavra-passe é pedida no ecrã de entrada.
+export const ADMIN = new URLSearchParams(window.location.search).get('modo') === 'admin'
+export const ADMIN_EMAIL = 'admin@job-search.app'
+export const ADMIN_PRECISA_LOGIN = ADMIN && PERFIL === 'chancha'
+
+// Cada conta tem a sua sessão. O Firebase partilha a sessão entre separadores do mesmo browser: com o admin e o site
+// abertos ao mesmo tempo, o último a entrar tirava o outro da conta e o servidor recusava-lhe as gravações.
+// O site da Chancha fica com a sessão de sempre, para não perder o que tenha por enviar.
+export const app = initializeApp(firebaseConfig, EM_TESTE ? 'teste' : ADMIN ? 'admin' : undefined)
 
 // Cache local persistente: as escritas feitas sem rede ficam em fila e sincronizam depois.
 let _db
 try {
   _db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    ignoreUndefinedProperties: true, // um campo sem valor não pode fazer falhar a gravação inteira
   })
 } catch {
-  _db = initializeFirestore(app, {})
+  _db = initializeFirestore(app, { ignoreUndefinedProperties: true })
 }
 export const db = _db
 export const auth = getAuth(app)
+if (EMULADOR) {
+  connectFirestoreEmulator(db, '127.0.0.1', Number(import.meta.env.VITE_EMULADOR_PORTA) || 8080)
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
+}
 
 isSupported()
-  .then((ok) => ok && getAnalytics(app))
+  .then((ok) => ok && !EMULADOR && getAnalytics(app))
   .catch(() => {})
 
 // Dois utilizadores fixos, cada um com os seus dados em users/<id>/...
@@ -40,21 +66,8 @@ const UTILIZADORES = {
   teste: { id: 'teste', email: 'teste@job-search.app', password: import.meta.env.VITE_SENHA_TESTE || '' },
 }
 
-// Em desenvolvimento (npm run dev) o padrão é o utilizador de teste; na versão
-// publicada é a Chancha. O endereço aceita ?perfil=teste ou ?perfil=chancha.
-const pedido = new URLSearchParams(window.location.search).get('perfil')
-export const PERFIL =
-  pedido === 'teste' || pedido === 'chancha' ? pedido : import.meta.env.DEV ? 'teste' : 'chancha'
-export const EM_TESTE = PERFIL === 'teste'
 export const USER_ID = UTILIZADORES[PERFIL].id
 export const USER_EMAIL = UTILIZADORES[PERFIL].email
-
-// Painel de admin (para quem faz as candidaturas por ela): endereço com ?modo=admin.
-// Trabalha sobre os mesmos dados do perfil escolhido. Na versão da Chancha entra com uma
-// conta própria, cuja palavra-passe NÃO está no código: é pedida no ecrã de entrada.
-export const ADMIN = new URLSearchParams(window.location.search).get('modo') === 'admin'
-export const ADMIN_EMAIL = 'admin@job-search.app'
-export const ADMIN_PRECISA_LOGIN = ADMIN && PERFIL === 'chancha'
 
 export async function adminAtual() {
   await auth.authStateReady()
@@ -81,7 +94,15 @@ export async function entrarAdmin(password, criar = false) {
 
 export const sairAdmin = () => auth.signOut()
 
-/** Entra com o utilizador do perfil e cria-o na primeira vez. Devolve 'ok' ou 'sem-auth'. */
+/** O admin saiu, noutro separador ou porque a conta mudou: volta ao ecrã de entrada. */
+export const aoMudarAdmin = (f) => onAuthStateChanged(auth, (u) => f(u?.email === ADMIN_EMAIL))
+
+const SEM_REDE = new Set(['auth/network-request-failed', 'auth/timeout', 'auth/internal-error', 'auth/too-many-requests'])
+
+/**
+ * Entra com o utilizador do perfil e cria-o na primeira vez. Devolve 'ok', 'sem-rede' (vale a pena tentar outra vez)
+ * ou 'sem-auth' (a conta recusou a entrada).
+ */
 export async function entrar() {
   if (ADMIN_PRECISA_LOGIN) return (await adminAtual()) ? 'ok' : 'sem-auth'
   const { email, password } = UTILIZADORES[PERFIL]
@@ -91,18 +112,12 @@ export async function entrar() {
     if (auth.currentUser?.email === email) return 'ok'
   } catch { /* segue para a entrada normal */ }
   if (!password) return 'sem-auth'
-  try {
-    await signInWithEmailAndPassword(auth, email, password)
-    return 'ok'
-  } catch (e) {
-    if (e?.code === 'auth/user-not-found' || e?.code === 'auth/invalid-credential') {
-      try {
-        await createUserWithEmailAndPassword(auth, email, password)
-        return 'ok'
-      } catch {
-        return 'sem-auth'
-      }
-    }
-    return 'sem-auth'
+  const tentar = (f) => f(auth, email, password).then(() => null, (e) => e?.code || 'auth/internal-error')
+  let erro = await tentar(signInWithEmailAndPassword)
+  if (erro === 'auth/user-not-found' || erro === 'auth/invalid-credential') {
+    erro = await tentar(createUserWithEmailAndPassword)
+    // Outro separador criou a conta neste instante: agora já dá para entrar.
+    if (erro === 'auth/email-already-in-use') erro = await tentar(signInWithEmailAndPassword)
   }
+  return !erro ? 'ok' : SEM_REDE.has(erro) ? 'sem-rede' : 'sem-auth'
 }

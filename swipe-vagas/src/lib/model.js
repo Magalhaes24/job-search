@@ -1,4 +1,4 @@
-import { diasAte, estaAberta } from './format'
+import { diasAte, diasPassados, estaAberta } from './format'
 import { simples } from './procura'
 
 export const RHO = 0.5
@@ -38,6 +38,8 @@ export function recomendar(vagas) {
       const razoes = []
       if (v.star) razoes.push('a marcaste como prioridade')
       if (dias != null && dias >= 0 && dias <= 21) razoes.push(fraseDoPrazo(dias))
+      const parada = v.gostouEm ? diasPassados(v.gostouEm) : 0
+      if (dias == null && parada >= 14) razoes.push(`está na tua lista há ${parada} dias, sem prazo indicado`)
       if ((v.fit ?? 0) >= 4.5) razoes.push('está no topo do teu interesse em private equity e finanças')
       if (v.chance === 'Boa') razoes.push('tem das melhores probabilidades da tua lista')
       if (v.qualidade === 'Verificada na página') razoes.push('a vaga foi verificada na página da empresa')

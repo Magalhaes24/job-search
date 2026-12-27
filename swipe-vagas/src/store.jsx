@@ -287,8 +287,9 @@ export function StoreProvider({ children }) {
     setDoc(userDoc('candidaturas', id), dados).then(() => aceite('candidaturas', id, dados)).catch(recusou)
   }, [apagarNoServidor, commit, recusou])
 
+  /** Muda uma candidatura. `calado` não mostra o aviso habitual, para quando quem chama mostra o seu. Devolve o evento registado. */
   const atualizarCandidatura = useCallback(
-    (id, patch) => {
+    (id, patch, { calado = false } = {}) => {
       const existia = sRef.current.candidaturas[id]
       const antes = existia || { id, estado: 'por-enviar' }
       let mudancas = { ...(existia ? {} : antes), ...patch, id }
@@ -302,7 +303,10 @@ export function StoreProvider({ children }) {
         if (foiEnviada(depois) && !depois.seguimento) mudancas.seguimento = somarDias(mudancas.dataEnvio || depois.dataEnvio, 8)
         tipo = patch.estado === 'enviada' && foiEnviada(antes) ? 'fase' : TIPO_EVENTO[patch.estado] || 'fase'
       }
-      if (patch.seguimentoEnviado && !antes.seguimentoEnviado) tipo = 'seguimento'
+      if (patch.seguimentoEnviado && !antes.seguimentoEnviado) {
+        tipo = 'seguimento'
+        mudancas.seguimentoEm = hojeISO() // a espera pela resposta volta a contar daqui
+      }
       // Só segue o que mudou: assim uma nota escrita sem rede não repõe a fase que entretanto mudou noutro dispositivo.
       const { dados, patch: envio } = alterar(existia, mudancas, horaSeguinte(existia))
       commit((st) => ({ ...st, candidaturas: { ...st.candidaturas, [id]: dados } }))
@@ -310,6 +314,7 @@ export function StoreProvider({ children }) {
       if (tipo) {
         const ev = registarEvento(tipo, id)
         if (ADMIN) return ev
+        if (calado) { verificarConquistas(sRef.current); return ev }
         const v = vagasRef.current[id]
         const st = calcStats(sRef.current, vagasRef.current)
         const marco = tipo === 'candidatou' || tipo === 'oferta' || tipo === 'aceite'

@@ -18,15 +18,28 @@ const VER = `
     if (c.visibility === 'hidden' || c.display === 'none' || !e.getClientRects().length || +c.opacity === 0 || c.clipPath !== 'none' || c.clip !== 'auto') continue
     if (r.width < 36) maus.push('esmagado (' + Math.round(r.width) + ' px): ' + texto.slice(0, 40) + ' <' + e.tagName.toLowerCase() + ' ' + e.className + '> em ' + e.parentElement.className)
   }
+  for (const e of document.querySelectorAll(':is(main, .folha) :is(button.btn, a.btn)')) if (e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 2) maus.push('cortado no botão: ' + e.textContent.trim().slice(0, 40))
+  // O cartão do baralho tem altura fixa: o que não couber fica cortado sem se notar.
+  for (const c of document.querySelectorAll('.deck-carta.topo .carta-vaga')) {
+    const fundo = c.getBoundingClientRect().bottom
+    for (const e of c.children) if (e.getClientRects().length && e.getBoundingClientRect().bottom > fundo + 1) maus.push('cortado no cartão: ' + e.className)
+  }
   return [...new Set(maus)].slice(0, 6)`
 
-await correr(2, async (b1, b2) => {
+const dia = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
+await correr(4, async (...bs) => {
   const vagas = JSON.parse(await readFile(new URL('../../src/data/vagas.json', import.meta.url), 'utf8'))
   const agora = Date.now()
   const comprida = vagas.filter((v) => !v.removida).sort((a, b) => (b.area + b.empresa + b.role).length - (a.area + a.empresa + a.role).length)
-  await Promise.all(comprida.slice(0, 40).map((v, i) => gravarServidor(`teste/decisoes/${v.id}`, ['id', 'estado', 'star', 'ts'], { id: v.id, estado: i % 4 === 3 ? 'pass' : 'like', star: i % 5 === 0, ts: agora - i * 7e6 })))
+  await Promise.all(comprida.slice(0, 40).map((v, i) => gravarServidor(`teste/decisoes/${v.id}`, ['id', 'estado', 'star', 'ts'], { id: v.id, estado: i % 4 === 3 ? 'pass' : 'like', star: i % 5 === 0, ts: agora - i * 2e8 })))
   await Promise.all(FASES.map((estado, i) => {
-    const c = { id: comprida[i].id, estado, maxEtapa: estado, dataEnvio: '2026-12-10', seguimento: '2026-12-18', contacto: 'recrutamento.internacional@empresa-com-nome-comprido.example', nota: 'Uma nota com algum tamanho, para ver como quebra a linha no telemóvel.', historico: [{ estado, ts: agora - i * 9e6, por: 'chancha' }], ts: agora }
+    const c = { id: comprida[i].id, estado, maxEtapa: estado, dataEnvio: dia(-17), seguimento: dia(-9), ...(estado === 'em-preparacao' && { abriuEm: agora - 2e8 }), contacto: 'recrutamento.internacional@empresa-com-nome-comprido.example', nota: 'Uma nota com algum tamanho, para ver como quebra a linha no telemóvel.', historico: [{ estado, ts: agora - i * 9e6, por: 'chancha' }], ts: agora }
+    return gravarServidor(`teste/candidaturas/${c.id}`, Object.keys(c), c)
+  }))
+  // Caladas há muito tempo, para o grupo «sem resposta».
+  await Promise.all([0, 1, 2, 3, 4].map((i) => {
+    const c = { id: comprida[20 + i].id, estado: i % 2 ? 'enviada' : 'em-analise', dataEnvio: dia(-69 + i), seguimento: dia(-61 + i), ts: agora }
     return gravarServidor(`teste/candidaturas/${c.id}`, Object.keys(c), c)
   }))
   const percorrer = async (b, nome, endereco, ecras) => {
@@ -52,9 +65,15 @@ await correr(2, async (b1, b2) => {
     certo(!Object.keys(maus).length, `${nome}: ${ecras.length} ecrãs em ${LARGURAS.length} larguras`, maus)
   }
   const ficha = `explorar/${comprida[4].id}`
+  const site = `${SITE}/?perfil=teste`
+  const admin = `${site}&modo=admin`
+  // Quatro browsers, cada um com parte dos ecrãs: em série demorava o dobro.
   await Promise.all([
-    percorrer(b1, 'site', `${SITE}/?perfil=teste`, ['descobrir', 'gostei', 'candidaturas', 'historico', 'analise', 'explorar', 'progresso', 'conta', ficha]),
-    percorrer(b2, 'admin', `${SITE}/?perfil=teste&modo=admin`, ['painel', 'candidaturas', 'assistente', 'textos', 'dossie', 'explorar', 'analise', 'dados', 'conta']),
+    percorrer(bs[0], 'site', site, ['descobrir', 'gostei', 'candidaturas', 'historico', ficha]),
+    percorrer(bs[1], 'site', site, ['analise', 'explorar', 'progresso', 'conta']),
+    percorrer(bs[2], 'admin', admin, ['painel', 'candidaturas', 'assistente', 'textos', 'dossie']),
+    percorrer(bs[3], 'admin', admin, ['explorar', 'analise', 'dados', 'conta']),
   ])
-  certo(!b1.erros.length && !b2.erros.length, 'nenhum erro de JavaScript', [...b1.erros, ...b2.erros].slice(0, 3))
+  const erros = bs.flatMap((b) => b.erros)
+  certo(!erros.length, 'nenhum erro de JavaScript', erros.slice(0, 3))
 })

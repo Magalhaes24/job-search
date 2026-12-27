@@ -223,7 +223,7 @@ export default function VagasAdmin() {
               </button>
               <div className="tab-dec">
                 {!estaAberta(v) && <span className="tag cinza">{prazoPassou(v) ? 'Prazo passado' : 'Fechada'}</span>}
-                <ChanceTag chance={v.chance} prob={v.pEfetiva ?? v.prob} />
+                <ChanceTag chance={v.chance} semPct />
                 <button className="btn pequeno" onClick={() => setEdit(v)}>Editar</button>
                 {v.removida
                   ? <button className="btn pequeno" onClick={() => restaurar([v])}>Restaurar</button>

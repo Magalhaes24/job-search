@@ -55,7 +55,8 @@ As regras de `firestore.rules` tratam os dois separadamente: cada um só acede a
 ## Como se usa (Chancha)
 
 - **Descobrir**: baralho. Swipe para a direita (ou seta →) é gosto, para a esquerda (←) é passo, para cima (↑) é prioridade. Z desfaz. Toca no cartão (ou espaço) para ver os detalhes todos. O botão de filtros escolhe país, área, avaliação e ordem. «Desfazer» repõe a decisão que lá estava antes, mesmo depois de recarregar a página.
-- **Gostei**: as vagas de que gostaste, ordenadas por recomendação, com sugestão de por onde começar. Cada uma abre com o detalhe completo e o acompanhamento da candidatura (enviada, entrevista, oferta, recusada, seguimento e notas). No fim do baralho este ecrã aparece automaticamente.
+- **Gostei**: as vagas de que gostaste, ordenadas por recomendação, com sugestão de por onde começar. Cada uma abre com o detalhe completo e o acompanhamento da candidatura (enviada, entrevista, oferta, recusada, seguimento e notas). No fim do baralho este ecrã aparece automaticamente. Depois de «Candidatar-me» abrir a página da empresa, pergunta se a candidatura foi enviada até haver resposta, mesmo noutro dia.
+- **Candidaturas**: começa pelos próximos passos, com a resposta à mão: confirmar um envio, marcar ou adiar um seguimento, encerrar o que ficou sem resposta. As vagas sem prazo que esperam há três dias ou mais também aparecem. Ao fim de 45 dias sem resposta (ou duas semanas depois do seguimento), propõe encerrar; quatro ou mais juntam-se numa linha. Cada candidatura enviada tem um email de seguimento já escrito, em português ou inglês. As regras estão em `src/lib/passos.js` e `src/lib/seguimento.js`.
 - **Histórico**: todas as decisões por dia. Podes passar um gosto a passo, um passo a gosto, ou devolver a vaga ao baralho.
 - **Análise**: as análises do Excel (veredictos, países, tipos de empresa, melhores vagas, match contra probabilidade, quantas candidaturas fazer, efeito da língua, modelo e pressupostos), cada uma com explicação.
 - **Vagas**: lista completa com pesquisa e filtros, para decidir fora do baralho.
@@ -166,14 +167,15 @@ Nenhum toca nos dados verdadeiros. Os três últimos usam um Firebase local (pre
 npm test                    regras de sincronização, prazos, preferências (segundos)
 npm run testar:regras       quem pode ler, gravar e apagar o quê no Firestore
 npm run testar:copia        cópia de segurança, limpeza e reposição (meio minuto)
-npm run testar:navegador    o site inteiro no Edge ou no Chrome, sem janela (um a dois minutos)
+npm run testar:navegador    o site inteiro no Edge ou no Chrome, sem janela (dois a três minutos)
 ```
 
-O `testar:navegador` corre cinco ficheiros de `tests/browser/`:
+O `testar:navegador` corre seis ficheiros de `tests/browser/`. Para correr só alguns: `node scripts/emulador.mjs auth,firestore "tests/browser/todos.mjs passos ecras"`.
 
 - `falhas.mjs`: sem rede, servidor apagado, dois dispositivos, dois perfis, entrada falhada, versão nova.
 - `ligacao.mjs`: uma ligação que morre sem avisar, como num túnel, a gravar, a apagar e sem nada por enviar.
 - `admin.mjs`: criar a conta, entrar, trabalhar ao mesmo tempo que a Chancha (também na mesma candidatura), sair.
+- `passos.mjs`: abrir a página de uma vaga, confirmar o envio, seguimento, adiar, encerrar em grupo e desfazer.
 - `macaco.mjs`: toques ao acaso no site e no admin com a rede a cair. No fim, os dois dispositivos e o servidor têm de ter o mesmo. `SEMENTE=123` parte dos mesmos toques.
 - `ecras.mjs`: todos os ecrãs em seis larguras. Com `IMAGENS=pasta` guarda imagens.
 
